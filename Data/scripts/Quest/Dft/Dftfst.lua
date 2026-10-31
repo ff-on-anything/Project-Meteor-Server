@@ -1,11 +1,12 @@
 require("Global")
+require("InstanceRaid")
 
 --[[
 Small Talk (DftFst, 110542): the default lines for talkable NPCs in the Black Shroud. Active for
 every player at all times.
 --]]
 
-local defaultTalkWithInn, talkWithSpecial
+local defaultTalkWithInn, talkWithSpecial, thornmarchAgain
 
 -- [ActorClassId] = "client_function_name"
 local defaultTalkFst = {
@@ -157,7 +158,7 @@ local defaultTalkFst = {
 	[1001711] = "defaultTalkWithQZamqo_001",                -- Q'zamqo 				(Gridania: Airship Landing)
 	[1001806] = "defaultTalkEnie_001",                      -- Enie                 (Gridania: BTN Guild)
 	[1001835] = "defaultTalkWithVorsaile_001",              -- <<<NOT IMPLEMENTED, HAS MARKER>>> Serpent Commander Heuloix (North Shroud: Emerald Moss)
-	[1001836] = "defaultTalkWithPukwapika_001",             -- <<<NOT IMPLEMENTED, HAS MARKER>>> Pukwa Pika (West Shroud: Turning Leaf) - Involved in "A Feast of Fools", Thornmarch fight
+	[1001836] = "defaultTalkWithPukwapika_001",             -- Pukwa Pika (West Shroud: Turning Leaf) - Involved in "A Feast of Fools", Thornmarch fight
 	[1001837] = "defaultTalkWithPurumoogle_001",            -- <<<NOT IMPLEMENTED>>> Frightened Moogle (West Shroud: Turning Leaf) - Hangs out beside Pukwa Pika
 	[1001838] = "defaultTalkWithPirimoogle_001",            -- <<<NOT IMPLEMENTED>>> Fretful Moogle (West Shroud: Turning Leaf) - Hangs out beside Pukwa Pika
 	[1001936] = "defaultTalkWithPukno_001",                 -- <<<NOT IMPLEMENTED, HAS MARKER>>> Pukno Poki - defaultTalkWithPukno_002 - Used after unlocking BRD?
@@ -208,6 +209,10 @@ function onTalk(player, quest, npc, eventName)
 	elseif npcId == 1001642 then -- Ronan Kognan
 		callClientFunction(player, "delegateEvent", player, quest, clientFunc) -- Called if no deaspected crystals on player?
 		-- Unmapped: the crystal-trade lines, see Data/Docs/Scripts/Quest/Dft/Dftfst.md.
+	elseif npcId == 1001836 and player:IsQuestCompleted(110816) then -- Pukwa Pika, after "A Feast of Fools"
+		player:EndEvent()
+		thornmarchAgain(player)
+		return
 	elseif npcId == 1001936 then -- Pukno Poki
 		callClientFunction(player, "delegateEvent", player, quest, clientFunc) --defaultTalkWithPukno_002  -- Used after unlocking BRD?
 	elseif npcId == 1060039 then  -- Jehantel
@@ -246,4 +251,14 @@ function talkWithSpecial(player, npcId, clientFunc)
 		local splQuest = GetStaticActor("Spl000")
 		local magickedPrism = 0
 		callClientFunction(player, "delegateEvent", player, splQuest, clientFunc, magickedPrism)
+end
+
+-- Pukwa Pika takes a party back into Thornmarch with the quest's own menu (Sum6m0 processEvent020_2nd).
+function thornmarchAgain(player)
+	local quest = GetStaticActor("Sum6m0")
+	local choice = callClientFunction(player, "delegateEvent", player, quest, "processEvent020_2nd", 0, 30)
+	player:EndEvent()
+	if choice == 1 then
+		enterInstanceRaid("thornmarch", player)
+	end
 end

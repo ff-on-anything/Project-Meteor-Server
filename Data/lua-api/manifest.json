@@ -3367,6 +3367,11 @@
           "writable": true
         },
         {
+          "name": "zoneInWeather",
+          "type": "number",
+          "writable": true
+        },
+        {
           "name": "HasCollision",
           "type": "boolean"
         },
@@ -6402,6 +6407,11 @@
           ]
         },
         {
+          "name": "GetSize",
+          "returns": "number",
+          "params": []
+        },
+        {
           "name": "GetSpeed",
           "returns": "number",
           "params": []
@@ -7266,6 +7276,16 @@
             },
             {
               "name": "graphicNum",
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "name": "SetSize",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "size",
               "type": "number"
             }
           ]
@@ -8588,6 +8608,21 @@
         {
           "name": "questStateManager",
           "type": "QuestStateManager",
+          "writable": true
+        },
+        {
+          "name": "raidLeaving",
+          "type": "boolean",
+          "writable": true
+        },
+        {
+          "name": "raidOutcome",
+          "type": "number",
+          "writable": true
+        },
+        {
+          "name": "raidStarted",
+          "type": "boolean",
           "writable": true
         },
         {
@@ -10391,6 +10426,25 @@
           "params": []
         },
         {
+          "name": "IsIncapacitated",
+          "returns": "boolean",
+          "params": []
+        },
+        {
+          "name": "IsJobOnlyItem",
+          "returns": "boolean",
+          "params": [
+            {
+              "name": "item",
+              "type": "InventoryItem"
+            },
+            {
+              "name": "classId",
+              "type": "number"
+            }
+          ]
+        },
+        {
           "name": "IsLocalGuildleveId",
           "static": true,
           "returns": "boolean",
@@ -10867,6 +10921,16 @@
           "name": "RefreshQuestNpcs",
           "returns": "nil",
           "params": []
+        },
+        {
+          "name": "RefuseCommand",
+          "returns": "boolean",
+          "params": [
+            {
+              "name": "prevent",
+              "type": "StatusEffectFlags"
+            }
+          ]
         },
         {
           "name": "RemoveDirector",
@@ -21889,8 +21953,18 @@
           ]
         },
         {
+          "name": "CreateScriptBindPacket",
+          "returns": "any",
+          "params": []
+        },
+        {
           "name": "GetContentDirector",
           "returns": "Director",
+          "params": []
+        },
+        {
+          "name": "IsInstanceRaid",
+          "returns": "boolean",
           "params": []
         }
       ]
@@ -22032,6 +22106,37 @@
             {
               "name": "directorName",
               "type": "string"
+            },
+            {
+              "name": "args",
+              "type": "any[]",
+              "params": true
+            }
+          ]
+        },
+        {
+          "name": "CreateInstanceRaidArea",
+          "returns": "PrivateAreaContent",
+          "params": [
+            {
+              "name": "starterPlayer",
+              "type": "Player"
+            },
+            {
+              "name": "areaClassPath",
+              "type": "string"
+            },
+            {
+              "name": "areaName",
+              "type": "string"
+            },
+            {
+              "name": "directorName",
+              "type": "string"
+            },
+            {
+              "name": "music",
+              "type": "number"
             },
             {
               "name": "args",

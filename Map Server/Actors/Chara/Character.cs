@@ -196,6 +196,15 @@ namespace Meteor.Map.Actors
             return setappearance.BuildPacket(Id);
         }
 
+        public uint GetSize() => appearanceIds[SIZE];
+
+        // The client eases the model toward the new scale.
+        public void SetSize(uint size)
+        {
+            appearanceIds[SIZE] = size;
+            CurrentArea?.BroadcastPacketAroundActor(this, CreateAppearancePacket());
+        }
+
         public SubPacket CreateInitStatusPacket()
         {
             return (SetActorStatusAllPacket.BuildPacket(Id, charaWork.status));

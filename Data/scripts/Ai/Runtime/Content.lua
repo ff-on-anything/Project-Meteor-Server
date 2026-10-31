@@ -407,8 +407,16 @@ function Content.launch(name, variant, area, starter, opts, parent)
 	local created = false
 	if def.scope == "ContentArea" and def.area and area == nil and starter ~= nil then
 		local zone = GetWorldManager():GetZone(def.area.zone)
-		local ca = zone and zone:CreateContentArea(starter, def.area.classPath or "/Area/PrivateArea/Content/PrivateAreaMasterSimpleContent",
-			def.area.name, def.area.script or def.area.name, def.area.director or "Quest/QuestDirectorMan0g001")
+		local a = def.area
+		local ca
+		-- area.raid: an instance raid, bound with its own class. Its director's raidPlayerNoticeEvent,
+		-- kicked before the warp, holds the client's loading screen until startEvent lifts it.
+		if zone and a.raid then
+			ca = zone:CreateInstanceRaidArea(starter, a.classPath, a.name, a.director, a.music or 0)
+		elseif zone then
+			ca = zone:CreateContentArea(starter, a.classPath or "/Area/PrivateArea/Content/PrivateAreaMasterSimpleContent",
+				a.name, a.script or a.name, a.director or "Quest/QuestDirectorMan0g001")
+		end
 		if ca == nil then
 			log("error", name .. ": could not create its content area")
 			return nil
@@ -447,8 +455,13 @@ function Content.launch(name, variant, area, starter, opts, parent)
 		starter:AddDirector(director)
 		director:StartDirector(false)
 		starter:SetLoginDirector(director)
-		if def.entry then
-			GetWorldManager():DoZoneChangeContent(starter, area, def.entry[1], def.entry[2], def.entry[3], def.entry[4] or 0, 16)
+		if def.area.raid then
+			starter.raidStarted, starter.raidOutcome, starter.raidLeaving = false, 0, false
+			starter:KickEvent(director, "raidPlayerNoticeEvent", true)
+		end
+		local e = def.entry
+		if e then
+			GetWorldManager():DoZoneChangeContent(starter, area, e[1], e[2], e[3], e[4] or 0, 16)
 		end
 	end
 	if opts.start ~= false then cs:Start() end

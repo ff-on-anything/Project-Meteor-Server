@@ -100,6 +100,7 @@ namespace Meteor.Map.Actors
         public static Dictionary<string, float> FamilyHoverHeight = new Dictionary<string, float>
         {
             ["bat"] = 1.5f,
+            ["moogle"] = 0.5f,
             ["bomb"] = 1.5f,
             ["petitghost"] = 1.5f,
             ["firefly"] = 1.3f,

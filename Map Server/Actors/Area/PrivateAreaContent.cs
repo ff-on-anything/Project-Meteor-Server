@@ -23,6 +23,9 @@ using Meteor.Map.actors.director;
 using Meteor.Map.Actors;
 using Meteor.Map.lua;
 using System;
+using System.Collections.Generic;
+using Meteor.Common;
+using Meteor.Map.packets.send.actor;
 
 namespace Meteor.Map.actors.area
 {
@@ -43,7 +46,33 @@ namespace Meteor.Map.actors.area
             currentDirector = director;
             LuaEngine.GetInstance().CallLuaFunction(contentStarter, this, "onCreate", false, currentDirector);
         }
-        
+
+        private readonly bool instanceRaid;
+
+        // An instance raid binds with its own area class (RaidDungeonSimple), not the zone's, and is
+        // named like retail's "_areaMaster@0F001" (zone 0x0F0, level 01).
+        public PrivateAreaContent(Zone parent, string areaClassPath, string privateAreaName, ushort music, Director director, Player contentStarter)
+            : base(parent, areaClassPath, privateAreaName, 0, false, music)
+        {
+            currentDirector = director;
+            instanceRaid = true;
+            Name = String.Format("_areaMaster@{0:X5}", (parent.ZoneId << 8) | 1);
+            LuaEngine.GetInstance().CallLuaFunction(contentStarter, this, "onCreate", false, currentDirector);
+        }
+
+        public bool IsInstanceRaid() => instanceRaid;
+
+        // Retail Bowl of Embers areaMaster init: the zone layout with the area name, type 0 and
+        // isInstanceRaid set.
+        public override SubPacket CreateScriptBindPacket()
+        {
+            if (!instanceRaid)
+                return base.CreateScriptBindPacket();
+            List<LuaParam> lParams = LuaUtils.CreateLuaParamList(classPath, false, true, ZoneName, GetPrivateAreaName(), 0,
+                canRideChocobo ? (byte)1 : (byte)0, canStealth, isInn, false, false, false, true, true, false);
+            return ActorInstantiatePacket.BuildPacket(Id, Name, className, lParams);
+        }
+
         public Director GetContentDirector()
         {
             return currentDirector;

@@ -66,7 +66,14 @@ namespace Meteor.Map.actors.director
             eventConditions.noticeEventConditions = new List<EventList.NoticeEventCondition>();
             eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("noticeEvent",  0xE,0x0));
             eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("noticeRequest", 0x0, 0x1));
-            eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("reqForChild", 0x0, 0x1));            
+            eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("reqForChild", 0x0, 0x1));
+            // The client's InstanceRaidBaseClass runs entry and outcome through raidPlayerNoticeEvent;
+            // kicking it on a director without these conditions crashes the client.
+            if (directorPath != null && directorPath.StartsWith("InstanceRaid/"))
+            {
+                eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("raidNoticeEvent", 0x0, 0x1));
+                eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("raidPlayerNoticeEvent", 0xE, 0x0));
+            }
         }       
 
         public override SubPacket CreateScriptBindPacket()

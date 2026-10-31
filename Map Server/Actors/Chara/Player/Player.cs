@@ -121,6 +121,12 @@ namespace Meteor.Map.Actors
         public ushort gmLevel = 0;
         public bool isGM => gmLevel > 0;
         public bool isZoneChanging = true;
+        // Instance raid entry and outcome, read by the fight and its director script: raidStarted once
+        // the client's startEvent has run, raidOutcome the clearEvent/failedEvent code (0 = none yet).
+        public bool raidStarted;
+        public int raidOutcome;
+        // Set when the player takes the exit after a clear.
+        public bool raidLeaving;
         private volatile bool seamlessCheckPending;
         public byte LoginDreamCode = 0;
 
@@ -649,7 +655,7 @@ namespace Meteor.Map.Actors
             else
                 QueuePacket(SetMusicPacket.BuildPacket(Id, GetZoneMusic(), 0x01)); //Zone (or a running leve's track)
 
-            QueuePacket(SetWeatherPacket.BuildPacket(Id, SetWeatherPacket.WEATHER_CLEAR, 1));
+            QueuePacket(SetWeatherPacket.BuildPacket(Id, CurrentArea.zoneInWeather != 0 ? CurrentArea.zoneInWeather : SetWeatherPacket.WEATHER_CLEAR, 1));
 
             QueuePacket(SetMapPacket.BuildPacket(Id, CurrentArea.RegionId, CurrentArea.ZoneId));
 

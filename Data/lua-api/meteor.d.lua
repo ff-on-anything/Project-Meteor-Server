@@ -826,6 +826,7 @@ __ActorUpdateFlags = {}
 ---@field weatherCommon number
 ---@field weatherNormal number
 ---@field weatherRare number
+---@field zoneInWeather number
 ---@field HasCollision boolean
 ---@field RegionId number
 ---@field ZoneId number
@@ -1498,6 +1499,8 @@ function __Character:GetPackageForItem(catalogID) end
 ---@return Character[]
 function __Character:GetPartyMembersInRange(range) end
 ---@return number
+function __Character:GetSize() end
+---@return number
 function __Character:GetSpeed() end
 ---@param statId number
 ---@return number
@@ -1691,6 +1694,8 @@ function __Character:SetProc(procId, val) end
 ---@param player Player
 ---@param graphicNum number
 function __Character:SetQuestGraphic(player, graphicNum) end
+---@param size number
+function __Character:SetSize(size) end
 ---@param statId number
 ---@param val number
 function __Character:SetStat(statId, val) end
@@ -1996,6 +2001,9 @@ local __Pet = {}
 ---@field questGuildleve number[]
 ---@field questScenario Quest[]
 ---@field questStateManager QuestStateManager
+---@field raidLeaving boolean
+---@field raidOutcome number
+---@field raidStarted boolean
 ---@field rentalExpireTime number
 ---@field rentalMinLeft number
 ---@field repairType number
@@ -2454,6 +2462,12 @@ function __Player:IsGuildleveRetained(id) end
 function __Player:IsInParty() end
 ---@return boolean
 function __Player:IsInZoneChange() end
+---@return boolean
+function __Player:IsIncapacitated() end
+---@param item InventoryItem
+---@param classId number
+---@return boolean
+function __Player:IsJobOnlyItem(item, classId) end
 ---@param id number
 ---@return boolean
 function __Player.IsLocalGuildleveId(id) end
@@ -2564,6 +2578,9 @@ function __Player:RecordGuildleveCompletion(id) end
 ---@param send boolean
 function __Player:RefreshAcquiredCommands(send) end
 function __Player:RefreshQuestNpcs() end
+---@param prevent StatusEffectFlags
+---@return boolean
+function __Player:RefuseCommand(prevent) end
 ---@param director Director
 function __Player:RemoveDirector(director) end
 function __Player:RemoveFromCurrentPartyAndCleanup() end
@@ -5266,8 +5283,12 @@ function __PrivateAreaContent:ContentFinished() end
 ---@param scriptPath string
 ---@return PrivateAreaContent
 function __PrivateAreaContent.CreateContentArea(scriptPath) end
+---@return any
+function __PrivateAreaContent:CreateScriptBindPacket() end
 ---@return Director
 function __PrivateAreaContent:GetContentDirector() end
+---@return boolean
+function __PrivateAreaContent:IsInstanceRaid() end
 
 ---@class SpawnLocation
 ---@field classId number
@@ -5302,6 +5323,14 @@ function __Zone:AddSpawnLocation(spawn) end
 ---@param ... any
 ---@return PrivateAreaContent
 function __Zone:CreateContentArea(starterPlayer, areaClassPath, contentScript, areaName, directorName, ...) end
+---@param starterPlayer Player
+---@param areaClassPath string
+---@param areaName string
+---@param directorName string
+---@param music number
+---@param ... any
+---@return PrivateAreaContent
+function __Zone:CreateInstanceRaidArea(starterPlayer, areaClassPath, areaName, directorName, music, ...) end
 ---@return any
 function __Zone:CreateScriptBindPacket() end
 ---@param area PrivateAreaContent

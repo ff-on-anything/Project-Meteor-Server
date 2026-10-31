@@ -39,6 +39,8 @@ namespace Meteor.Map.Actors
         public ushort RegionId { get; private set; }
         public bool isIsolated, canStealth, isInn, canRideChocobo, isInstanceRaid;
         public ushort weatherNormal, weatherCommon, weatherRare;
+        // A fixed weather sent with every zone-in (an instance raid's sky); 0 sends clear.
+        public ushort zoneInWeather;
         public ushort bgmDay, bgmNight, bgmBattle;
 
         protected string classPath;
