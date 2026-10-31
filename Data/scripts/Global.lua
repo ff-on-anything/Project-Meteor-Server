@@ -206,3 +206,17 @@ function listToTable(list)
 	end
 	return t
 end
+
+-- The player's target when it is a living monster (!damage, !kill), else nil.
+function gmTarget(player)
+	local target = player.CurrentArea:FindActorInArea(player.currentTarget)
+	local ok, live = pcall(function() return target:IsMonster() and target:IsAlive() end)
+	return ok and live and target or nil
+end
+
+-- A GM hit (!damage, !kill): the player takes the hate and the kill credit, then the HP comes off.
+function gmHit(player, target, amount)
+	target.lastAttacker = player
+	pcall(function() target.hateContainer:UpdateHate(player, amount) end)
+	target:DelHP(amount)
+end
