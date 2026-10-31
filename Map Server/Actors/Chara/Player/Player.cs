@@ -22,6 +22,7 @@ along with Project Meteor Server. If not, see <https:www.gnu.org/licenses/>.
 using Meteor.Common;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Meteor.Map.DataObjects;
 using Meteor.Map.DataObjects.chara;
 using Meteor.Map.lua;
@@ -3243,8 +3244,26 @@ namespace Meteor.Map.Actors
             return charaWork.parameterSave.commandSlot_recastTime[slot - charaWork.commandBorder];
         }
 
+        private const StatusEffectFlags PreventAllActions =
+            StatusEffectFlags.PreventSpell | StatusEffectFlags.PreventWeaponSkill | StatusEffectFlags.PreventAbility | StatusEffectFlags.PreventAttack;
+
+        // Stun, sleep and petrify: one status that stops every kind of action.
+        public bool IsIncapacitated() => statusEffects.GetStatusEffects().Any(e => (e.GetFlags() & (uint)PreventAllActions) == (uint)PreventAllActions);
+
+        // The client never locks commands for a status, so the server refuses them as they arrive
+        // ("That command cannot be performed right now.").
+        public bool RefuseCommand(StatusEffectFlags prevent)
+        {
+            if (!statusEffects.HasStatusEffectsByFlag(prevent))
+                return false;
+            SendGameMessage(Server.GetWorldManager().GetActor(), 32501, 0x20);
+            return true;
+        }
+
         public override void Cast(uint spellId, uint targetId = 0)
         {
+            if (RefuseCommand(StatusEffectFlags.PreventSpell))
+                return;
             if (aiContainer.CanChangeState())
                 aiContainer.Cast(CurrentArea.FindActorInArea<Character>(targetId == 0 ? currentTarget : targetId), spellId);
             else if (aiContainer.IsCurrentState<MagicState>())
@@ -3257,6 +3276,8 @@ namespace Meteor.Map.Actors
 
         public override void Ability(uint abilityId, uint targetId = 0)
         {
+            if (RefuseCommand(StatusEffectFlags.PreventAbility))
+                return;
             if (aiContainer.CanChangeState())
                 aiContainer.Ability(CurrentArea.FindActorInArea<Character>(targetId == 0 ? currentTarget : targetId), abilityId);
             else
@@ -3266,6 +3287,8 @@ namespace Meteor.Map.Actors
 
         public override void WeaponSkill(uint skillId, uint targetId = 0)
         {
+            if (RefuseCommand(StatusEffectFlags.PreventWeaponSkill))
+                return;
             if (aiContainer.CanChangeState())
                 aiContainer.WeaponSkill(CurrentArea.FindActorInArea<Character>(targetId == 0 ? currentTarget : targetId), skillId);
             else

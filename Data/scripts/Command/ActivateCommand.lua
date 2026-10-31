@@ -5,6 +5,11 @@ Switches between active and passive mode states.
 --]]
 
 function onEventStarted(player, command, eventType, eventName)
+	if player:IsIncapacitated() then
+		player:SendGameMessage(GetWorldMaster(), 32501, 0x20) -- That command cannot be performed right now.
+		player:EndEvent()
+		return
+	end
 
 	if player.currentMainState == 0x0000 then
 		player:Engage(0, 0x0002)
