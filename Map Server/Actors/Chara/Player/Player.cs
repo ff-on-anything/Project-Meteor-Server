@@ -3790,10 +3790,21 @@ namespace Meteor.Map.Actors
             return jobId;
         }
 
+        // A job-only item (a relic weapon): the class can't use it, the class's job can.
+        public bool IsJobOnlyItem(InventoryItem item, byte classId)
+        {
+            if (item?.itemData == null)
+                return false;
+            int key = item.itemData.compatibility;
+            byte jobId = ConvertClassIdToJobId(classId);
+            return jobId != classId && Server.GetItemCompatibility(key, classId) == 0 && Server.GetItemCompatibility(key, jobId) > 0;
+        }
+
         public void SetCurrentJob(byte jobId)
         {
             currentJob = jobId;
             BroadcastPacket(SetCurrentJobPacket.BuildPacket(Id, jobId), true);
+            Database.SavePlayerCurrentClass(this);
             Database.LoadHotbar(this);
             SendCharaExpInfo();
         }

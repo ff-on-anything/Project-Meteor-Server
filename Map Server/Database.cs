@@ -585,7 +585,8 @@ namespace Meteor.Map
                     query = @"
                     UPDATE characters_parametersave SET 
                     mainSkill = @classId,
-                    mainSkillLevel = @classLevel
+                    mainSkillLevel = @classLevel,
+                    currentJob = @jobId
                     WHERE characterId = @charaId
                     ";
 
@@ -593,6 +594,7 @@ namespace Meteor.Map
                     cmd.Parameters.AddWithValue("@charaId", player.Id);
                     cmd.Parameters.AddWithValue("@classId", player.charaWork.parameterSave.state_mainSkill[0]);
                     cmd.Parameters.AddWithValue("@classLevel", player.charaWork.parameterSave.state_mainSkillLevel);
+                    cmd.Parameters.AddWithValue("@jobId", player.currentJob);
 
                     cmd.ExecuteNonQuery();
                 }
@@ -1363,7 +1365,8 @@ namespace Meteor.Map
                         hpMax,
                         mp,
                         mpMax,
-                        mainSkill
+                        mainSkill,
+                        currentJob
                         FROM characters_parametersave WHERE characterId = @charId";
 
                     cmd = new MySqlCommand(query, conn);
@@ -1379,6 +1382,10 @@ namespace Meteor.Map
 
                             player.charaWork.parameterSave.state_mainSkill[0] = reader.GetByte(4);
                             player.charaWork.parameterSave.state_mainSkillLevel = player.charaWork.battleSave.skillLevel[reader.GetByte(4) - 1];
+                            // A job only counts on its own class.
+                            byte jobId = reader.GetByte(5);
+                            if (jobId != 0 && Player.ConvertClassIdToJobId(reader.GetByte(4)) == jobId)
+                                player.currentJob = jobId;
                         }
                     }
 

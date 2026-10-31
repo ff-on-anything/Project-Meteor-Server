@@ -1,3 +1,5 @@
+require("Global")
+
 --[[
 Equips and unequips items and gearsets. "equippedItem" holds actorId, unknown, slot and inventoryType;
 "itemDBIds" holds item1 and item2. Gearsets could send their item packets in one go.
@@ -47,6 +49,30 @@ local GRAPHICSLOT_L_RINGFINGER	= 24
 local GRAPHICSLOT_R_INDEXFINGER 	= 25
 local GRAPHICSLOT_L_INDEXFINGER 	= 26
 
+-- A job-only weapon (a relic) equipped by its class takes up that job, granting the class's soul
+-- crystal (key item) if missing. [classId] = {jobId, jobAnim, crystal}, as in ChangeJobCommand.
+local WEAPON_JOB = {
+	[2] = {15, 0x4000028, 2000202},  -- PGL -> MNK
+	[3] = {16, 0x4000029, 2000201},  -- GLA -> PLD
+	[4] = {17, 0x4000027, 2000203},  -- MRD -> WAR
+	[7] = {18, 0x400002D, 2000205},  -- ARC -> BRD
+	[8] = {19, 0x400002C, 2000204},  -- LNC -> DRG
+	[22] = {26, 0x400002B, 2000207}, -- THM -> BLM
+	[23] = {27, 0x400002A, 2000206}, -- CNJ -> WHM
+}
+
+local function takeWeaponJob(player, classId, job)
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS)
+	if not keyItems:HasItem(job[3]) then
+		keyItems:AddItem(job[3], 1, 1)
+	end
+	player:SetCurrentJob(job[1])
+	player:PrepareClassChange(job[1])
+	player:DoClassChange(classId)
+	player:PlayAnimation(job[2])
+	player:SendGameMessage(player, GetWorldMaster(), 30103, 0x20, 0, 0, player, job[1])
+end
+
 function onEventStarted(player, actor, eventType, eventName, equippedItem, param1, param2, param3, param4, param5, param6, param7, equipSlot, itemDbIds)
 	equipSlot = equipSlot-1
 
@@ -54,6 +80,12 @@ function onEventStarted(player, actor, eventType, eventName, equippedItem, param
 	if equippedItem ~= nil then
 		item = player:GetItemPackage(equippedItem.itemPackage):GetItemAtSlot(equippedItem.slot)
 		equipItem(player, equipSlot, item)
+		if equipSlot == EQUIPSLOT_MAINHAND and item ~= nil then
+			local classId = player:GetClass()
+			if WEAPON_JOB[classId] ~= nil and player:IsJobOnlyItem(item, classId) then
+				takeWeaponJob(player, classId, WEAPON_JOB[classId])
+			end
+		end
 		player:SendAppearance()
 	--Unequip Item
 	else
