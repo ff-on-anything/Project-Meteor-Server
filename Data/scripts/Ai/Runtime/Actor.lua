@@ -367,7 +367,7 @@ end
 function ActorObject:warp(p)
 	local v = vec(p)
 	local x, y, z = xyz(p)
-	if self.cs:IsPlayer() then self.cs:SetPos(x, y, z, p.rot or self.cs.rotation, true, nil)
+	if self.cs:IsPlayer() then self.cs:SetPos(x, y, z, p.rot or self.cs.rotation, true, self.cs)
 	else self.cs.aiContainer.mover:Teleport(v, p.rot or self.cs.rotation) end
 end
 function ActorObject:stop() self.cs.aiContainer.mover:Stop() end

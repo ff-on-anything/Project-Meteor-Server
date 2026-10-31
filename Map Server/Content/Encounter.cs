@@ -402,7 +402,7 @@ namespace Meteor.Map.Content
         private static void Warp(Character c, Vector3 dest)
         {
             if (c is Player pl)
-                pl.SetPos(dest.X, dest.Y, dest.Z, pl.rotation, true);
+                pl.SetPos(dest.X, dest.Y, dest.Z, pl.rotation, true, pl);
             else
                 c.aiContainer?.mover?.Teleport(dest, c.rotation);
         }

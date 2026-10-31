@@ -12,8 +12,7 @@ local function partySize(player)
 	local n = 1
 	local party = player.currentParty
 	if party ~= nil and party.members ~= nil then
-		n = 0
-		for id in party.members do n = n + 1 end
+		n = party.members.Count
 	end
 	return n
 end
