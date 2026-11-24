@@ -3,6 +3,7 @@ using Xunit;
 namespace Meteor.Map.Tests.Formulas
 {
     // Level difference: spell level factor and the DEF slope against higher monsters.
+    [Covers("formulas.spellLevelFactor")]
     [Collection("engines")]
     public sealed class DamageLevelGapTests
     {

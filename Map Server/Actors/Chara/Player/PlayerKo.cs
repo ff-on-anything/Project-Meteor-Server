@@ -19,6 +19,7 @@ along with Project Meteor Server. If not, see <https:www.gnu.org/licenses/>.
 ===========================================================================
 */
 
+using Meteor.Common;
 using System;
 using Meteor.Map.actors.chara.ai;
 using Meteor.Map.lua;
@@ -54,7 +55,7 @@ namespace Meteor.Map.Actors
 
         public bool IsRaiseLocked()
         {
-            return DateTime.Now < raiseCommandLockUntil;
+            return GameClock.Now < raiseCommandLockUntil;
         }
 
         private void UpdateKo(DateTime tick)
@@ -119,7 +120,7 @@ namespace Meteor.Map.Actors
 
             raiseOfferHpPercent = hpPercent;
             raiseOfferWeakness = weakness;
-            raiseOfferExpires = DateTime.Now.AddSeconds(RaiseOfferSeconds);
+            raiseOfferExpires = GameClock.Now.AddSeconds(RaiseOfferSeconds);
 
             playerWork.variableCommandConfirmRaise = RaiseOfferVariation;
             playerWork.variableCommandConfirmRaiseSenderByID = 0;
@@ -155,7 +156,7 @@ namespace Meteor.Map.Actors
             // "<name> regains consciousness", from the revived player after its state change.
             BroadcastPacket(CommandResultX01Packet.BuildPacket(Id, 0x01001066, 0,
                 new CommandResult(Id, 30109, 0x30100102, (ushort)Math.Max(0, (int)GetHP()), 1, 1)), true);
-            raiseCommandLockUntil = DateTime.Now.AddSeconds(RaiseCommandLockSeconds);
+            raiseCommandLockUntil = GameClock.Now.AddSeconds(RaiseCommandLockSeconds);
             LuaEngine.CallLuaPlayerFunction(this, "onRevived", this, "raise", weakness);
             return true;
         }

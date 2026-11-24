@@ -3,6 +3,7 @@ using Xunit;
 namespace Meteor.Map.Tests.Formulas
 {
     // Heals: Cure magnitude 1000, Cura 2000.
+    [Covers("formulas.healAmount", "formulas.healCrit")]
     [Collection("engines")]
     public sealed class DamageHealTests
     {

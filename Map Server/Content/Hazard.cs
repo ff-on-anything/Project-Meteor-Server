@@ -134,7 +134,7 @@ namespace Meteor.Map.Content
             var results = new CommandResultContainer();
             foreach (var c in hits)
             {
-                c.lastAttackedTime = DateTime.Now;
+                c.lastAttackedTime = GameClock.Now;
                 var action = new CommandResult(c.Id, command, (byte)Source.GetHitDirection(c), 1);
                 lua.LuaEngine.CallLuaBattleCommandFunction(Source, command, "weaponskill", "onSkillFinish", Source, c, command, action, results);
             }

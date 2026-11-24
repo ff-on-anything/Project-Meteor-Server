@@ -20,21 +20,21 @@ along with Project Meteor Server. If not, see <https:www.gnu.org/licenses/>.
 */
 
 using System;
-using System.Threading;
+using Meteor.Common;
 
 namespace Meteor.Map.Scripting
 {
     // Logged with the content that owns it so a run can be replayed.
     class SeededRandom
     {
-        private static int nextSeed = Environment.TickCount;
         private readonly Random rng;
 
         public int Seed { get; }
 
+        // Without a seed, one is drawn from the server dice, so a fixed dice seed replays content too.
         public SeededRandom(int? seed = null)
         {
-            Seed = seed ?? Interlocked.Increment(ref nextSeed);
+            Seed = seed ?? (int)Dice.Shared.NextUInt();
             rng = new Random(Seed);
         }
 

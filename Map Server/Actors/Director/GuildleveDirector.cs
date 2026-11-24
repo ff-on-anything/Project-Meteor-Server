@@ -300,7 +300,7 @@ namespace Meteor.Map.actors.director
                 }
             }
 
-            guildleveWork.startTime = Utils.UnixTimeStampUTC();
+            guildleveWork.startTime = Utils.UnixTimeStampUTC(GameClock.Now);
             endTick = Program.Tick.AddMinutes(guildleveData.timeLimit);
             state = LeveState.Running;
 
@@ -1294,7 +1294,7 @@ namespace Meteor.Map.actors.director
             if (isEnded)
                 return;
             isEnded = true;
-            completionTime = completeAt != null ? doneSeconds : Utils.UnixTimeStampUTC() - guildleveWork.startTime;
+            completionTime = completeAt != null ? doneSeconds : Utils.UnixTimeStampUTC(GameClock.Now) - guildleveWork.startTime;
             state = wasCompleted ? LeveState.Succeeded : LeveState.Failed;
 
             if (wasCompleted)

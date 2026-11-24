@@ -567,7 +567,7 @@ namespace Meteor.Map
                                     battleNpc.npcSpawnType = (NpcSpawnType)reader.GetUInt32("spawnType");
 
                                     battleNpc.charaWork.parameterSave.state_mainSkill[0] = reader.GetByte("currentJob");
-                                    battleNpc.charaWork.parameterSave.state_mainSkillLevel = (short)Program.Random.Next(reader.GetByte("minLevel"), reader.GetByte("maxLevel") + 1);
+                                    battleNpc.charaWork.parameterSave.state_mainSkillLevel = (short)Dice.Shared.Next(reader.GetByte("minLevel"), reader.GetByte("maxLevel") + 1);
 
                                     battleNpc.factionId = reader.GetByte("allegiance") == 1 ? Meteor.Map.AI.Factions.PlayerAlly : Meteor.Map.AI.Factions.Monster;
 
@@ -757,7 +757,7 @@ Program.Log.Info("Loaded {0} BNPC(s); {1} spawn(s) had no navmesh ground near.",
                             battleNpc.npcSpawnType = (NpcSpawnType)reader.GetUInt32("spawnType");
 
                             battleNpc.charaWork.parameterSave.state_mainSkill[0] = reader.GetByte("currentJob");
-                            battleNpc.charaWork.parameterSave.state_mainSkillLevel = (short)Program.Random.Next(reader.GetByte("minLevel"), reader.GetByte("maxLevel") + 1);
+                            battleNpc.charaWork.parameterSave.state_mainSkillLevel = (short)Dice.Shared.Next(reader.GetByte("minLevel"), reader.GetByte("maxLevel") + 1);
 
                             battleNpc.factionId = reader.GetByte("allegiance") == 1 ? Meteor.Map.AI.Factions.PlayerAlly : Meteor.Map.AI.Factions.Monster;
 
@@ -2198,7 +2198,7 @@ Program.Log.Info("Loaded {0} BNPC(s); {1} spawn(s) had no navmesh ground near.",
             // todo: spawn new thread for each zone on startup
             lock (ZoneLock)
             {
-                Program.Tick = DateTime.Now;
+                Program.Tick = GameClock.Now;
                 Meteor.Map.Content.ContentManager.BeginTick();
                 foreach (Zone zone in zoneList.Values)
                 {
@@ -2261,6 +2261,12 @@ Program.Log.Info("Loaded {0} BNPC(s); {1} spawn(s) had no navmesh ground near.",
             return null;
         }
 
+        public List<Zone> GetZones()
+        {
+            lock (ZoneLock)
+                return new List<Zone>(zoneList.Values);
+        }
+
         public Zone GetZone(uint zoneId)
         {
             lock (ZoneLock)
@@ -2313,6 +2319,34 @@ Program.Log.Info("Loaded {0} BNPC(s); {1} spawn(s) had no navmesh ground near.",
                 this.spawnZ  = z;
                 this.spawnRotation = rot;
             }
+        }
+
+        internal void AddZone(Zone zone)
+        {
+            lock (ZoneLock)
+            {
+                zoneList = zoneList ?? new Dictionary<uint, Zone>();
+                zoneList[zone.ZoneId] = zone;
+            }
+        }
+
+        internal void AddActorClass(ActorClass actorClass)
+        {
+            actorClasses[actorClass.actorClassId] = actorClass;
+        }
+
+        internal void AddStatusEffect(StatusEffect effect)
+        {
+            statusEffectList[effect.GetStatusEffectId()] = effect;
+        }
+
+        internal void AddBattleCommand(BattleCommand command)
+        {
+            battleCommandList[command.id] = command;
+            var key = Tuple.Create(command.job, (short)command.level);
+            if (!battleCommandIdByLevel.TryGetValue(key, out var ids))
+                battleCommandIdByLevel[key] = ids = new List<ushort>();
+            ids.Add(command.id);
         }
 
         public ActorClass GetActorClass(uint id)

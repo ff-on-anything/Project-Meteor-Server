@@ -773,7 +773,7 @@ namespace Meteor.Map.Actors
         // its death goes to director.OnLeveMobDeath.
         public BattleNpc SpawnLeveBattleNpc(uint poolId, int level, float x, float y, float z, GuildleveDirector director)
         {
-            float rot = (float)(Program.Random.NextDouble() * Math.PI * 2 - Math.PI);
+            float rot = (float)(Dice.Shared.NextDouble() * Math.PI * 2 - Math.PI);
             BattleNpc bnpc = Server.GetWorldManager().CreateLeveBattleNpc(poolId, this, AllocateLeveActorNumber(), x, y, z, rot, level);
             if (bnpc == null)
                 return null;

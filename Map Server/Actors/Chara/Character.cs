@@ -178,7 +178,7 @@ namespace Meteor.Map.Actors
             // todo: move this somewhere more appropriate
             // todo: base this on equip and shit
             SetMod((uint)Modifier.AttackRange, 3);
-            SetMod((uint)Modifier.Delay, (Program.Random.Next(30, 60) * 100));
+            SetMod((uint)Modifier.Delay, (Dice.Shared.Next(30, 60) * 100));
             SetMod((uint)Modifier.MovementSpeed, (uint)moveSpeeds[2]);
 
             spawnX = positionX;
@@ -877,6 +877,8 @@ namespace Meteor.Map.Actors
                 int beforePct = GetHPP();
                 var addHp = charaWork.parameterSave.hp[0] + hp;
                 addHp = addHp.Clamp((short)GetMod((uint)Modifier.MinimumHpLock), charaWork.parameterSave.hpMax[0]);
+                if (Telemetry.On)
+                    Telemetry.Emit("hp.change", Id, 0, ("delta", addHp - charaWork.parameterSave.hp[0]), ("asked", hp), ("value", addHp), ("max", charaWork.parameterSave.hpMax[0]));
                 int change = addHp - charaWork.parameterSave.hp[0];
                 charaWork.parameterSave.hp[0] = (short)addHp;
 
@@ -928,7 +930,10 @@ namespace Meteor.Map.Actors
         {
             if (IsAlive() && mp != 0)
             {
+                short before = charaWork.parameterSave.mp;
                 charaWork.parameterSave.mp = (short)(charaWork.parameterSave.mp + mp).Clamp(ushort.MinValue, charaWork.parameterSave.mpMax);
+                if (Telemetry.On)
+                    Telemetry.Emit("mp.change", Id, 0, ("delta", charaWork.parameterSave.mp - before), ("asked", mp), ("value", charaWork.parameterSave.mp), ("max", charaWork.parameterSave.mpMax));
 
                 // todo: check hidden effects and shit
 
@@ -945,6 +950,8 @@ namespace Meteor.Map.Actors
                 var addTp = charaWork.parameterTemp.tp + tp;
                 
                 addTp = addTp.Clamp((int) GetMod(Modifier.MinimumTpLock), 3000);
+                if (Telemetry.On)
+                    Telemetry.Emit("tp.change", Id, 0, ("delta", addTp - charaWork.parameterTemp.tp), ("asked", tp), ("value", addTp));
                 charaWork.parameterTemp.tp = (short) addTp;
                 tpBase = (ushort)charaWork.parameterTemp.tp;
                 updateFlags |= ActorUpdateFlags.HpTpMp;
@@ -1154,7 +1161,7 @@ namespace Meteor.Map.Actors
         // costs nothing.
         public bool RollParalysis()
         {
-            return statusEffects.HasStatusEffect(StatusEffectId.Paralysis) && Program.Random.Next(100) < PARALYSIS_FAIL_PERCENT;
+            return statusEffects.HasStatusEffect(StatusEffectId.Paralysis) && Dice.Shared.Next(100) < PARALYSIS_FAIL_PERCENT;
         }
 
         public void SendParalyzedResult(ushort commandId, bool stopCast)
@@ -1279,7 +1286,7 @@ namespace Meteor.Map.Actors
         public virtual void OnDamageTaken(Character attacker, BattleCommand skill, CommandResult action, CommandResultContainer actionContainer = null)
         {
             if (attacker != this)
-                lastAttackedTime = DateTime.Now;
+                lastAttackedTime = GameClock.Now;
             switch (action.hitType)
             {
                 case (HitType.Miss):
@@ -1361,7 +1368,7 @@ namespace Meteor.Map.Actors
         // decays by 90 out of combat.
         public void NaturalRegenTick()
         {
-            DateTime now = DateTime.Now;
+            DateTime now = GameClock.Now;
             float dx = positionX - regenLastX, dy = positionY - regenLastY, dz = positionZ - regenLastZ;
             bool moved = dx * dx + dy * dy + dz * dz > NATURAL_REGEN_MOVE_EPSILON * NATURAL_REGEN_MOVE_EPSILON;
             regenLastX = positionX; regenLastY = positionY; regenLastZ = positionZ;
@@ -1586,7 +1593,7 @@ namespace Meteor.Map.Actors
 
         private void DoBattleCommandFor(BattleCommand command, string folder, CommandResultContainer actions)
         {
-            lastActionTime = DateTime.Now;
+            lastActionTime = GameClock.Now;
             var targets = command.targetFind.GetTargets();
             bool hitTarget = false;
             bool comboLanded = false;
@@ -1643,7 +1650,7 @@ namespace Meteor.Map.Actors
                 int index = slot - player.charaWork.commandBorder;
                 if (index >= 0 && index < 30)
                 {
-                    player.charaWork.parameterSave.commandSlot_recastTime[index] = Utils.UnixTimeStampUTC(DateTime.Now.AddMilliseconds(command.recastTimeMs));
+                    player.charaWork.parameterSave.commandSlot_recastTime[index] = Utils.UnixTimeStampUTC(GameClock.Now.AddMilliseconds(command.recastTimeMs));
                     player.charaWork.parameterTemp.maxCommandRecastTime[index] = (ushort)command.maxRecastTimeSeconds;
                     player.UpdateRecastTimers(new List<ushort> { slot });
                 }

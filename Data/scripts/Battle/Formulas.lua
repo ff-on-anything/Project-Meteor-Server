@@ -334,10 +334,15 @@ function formulas.physicalDamage(attacker, defender, kind, potency, slot)
 		else
 			base = formulas.AA_PER_DAMAGE * w.damage * delayRatio ^ formulas.AA_DELAY_EXP
 		end
-		local h = base * formulas.physicalStatRatio(attacker, k, w)
-		return h * formulas.levelFactor(defender:GetLevel() - attacker:GetLevel())
+		local ratio = formulas.physicalStatRatio(attacker, k, w)
+		local lf = formulas.levelFactor(defender:GetLevel() - attacker:GetLevel())
+		return base * ratio * lf, base, ratio, lf
 	end
-	local hit = raw(kind)
+	local hit, base, ratio, lf = raw(kind)
+	trace("base", base)
+	trace("potency", potency or 1)
+	trace("statRatio", ratio)
+	trace("levelFactor", lf)
 	local dmg
 	if attacker:IsPlayer() then hit = hit * stats.interp(formulas.PLAYER_LEVEL_SCALE, attacker:GetLevel()) end
 	if defender:IsPlayer() then
@@ -352,11 +357,18 @@ function formulas.physicalDamage(attacker, defender, kind, potency, slot)
 			local t = clamp((lv - lo) / (hi - lo), 0, 1)
 			dmg = low + (dmg - low) * t
 		end
-		dmg = dmg * formulas.variance("physical")
+		local var = formulas.variance("physical")
+		trace("variance", var)
+		dmg = dmg * var
 	else
-		dmg = hit * (potency or 1) * (1 - formulas.defenseReduction(defender))
-		dmg = dmg * formulas.variance("physical")
-		dmg = math.max(dmg - formulas.levelGapDefense(attacker, defender), dmg * formulas.GAP_DEF_MIN_SHARE)
+		local defCut = formulas.defenseReduction(defender)
+		local var = formulas.variance("physical")
+		local gapDef = formulas.levelGapDefense(attacker, defender)
+		trace("defenseCut", defCut)
+		trace("variance", var)
+		trace("gapDefense", gapDef)
+		dmg = hit * (potency or 1) * (1 - defCut) * var
+		dmg = math.max(dmg - gapDef, dmg * formulas.GAP_DEF_MIN_SHARE)
 	end
 	-- PhysicalResistance: % less physical damage, as MagicResistance is for spells.
 	dmg = dmg * (1 - clamp(mod(defender, M.PhysicalResistance), 0, 100) / 100)

@@ -3,6 +3,7 @@ using Xunit;
 namespace Meteor.Map.Tests.Formulas
 {
     // Magic partial-resist rate (percent).
+    [Covers("formulas.resistRate")]
     [Collection("engines")]
     public sealed class DamageResistTests
     {

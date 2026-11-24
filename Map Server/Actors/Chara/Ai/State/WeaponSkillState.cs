@@ -34,7 +34,7 @@ namespace Meteor.Map.actors.chara.ai.state
         public WeaponSkillState(Character owner, Character target, ushort skillId) :
             base(owner, target)
         {
-            this.startTime = DateTime.Now;
+            this.startTime = GameClock.Now;
             this.skill = Server.GetWorldManager().GetBattleCommand(skillId);
 
             var returnCode = skill.CallLuaFunction(owner, "onSkillPrepare", owner, target, skill);
@@ -102,7 +102,7 @@ namespace Meteor.Map.actors.chara.ai.state
                     if (owner is Player)
                     {
                         // todo: modify spellSpeed based on modifiers and stuff
-                        ((Player)owner).SendStartCastbar(skill.id, Utils.UnixTimeStampUTC(DateTime.Now.AddMilliseconds(castTime)));
+                        ((Player)owner).SendStartCastbar(skill.id, Utils.UnixTimeStampUTC(GameClock.Now.AddMilliseconds(castTime)));
                     }
                     SendChant(ChantFor(skill.castType, 0xF0));
                     //You ready [skill] (6F000002: BLM, 6F000003: WHM, 0x6F000008: BRD)

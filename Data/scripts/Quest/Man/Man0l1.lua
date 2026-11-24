@@ -7,7 +7,7 @@ require("Modifiers")
 Treasures of the Main (Man0l1, 110002). Prereq: Shapeless Melody (Man0l0).
 --]]
 
-local seq007OnTalk, seq007EndSequence, seq080085OnTalk, startMan0l1Content
+local seq007OnTalk, seq007EndSequence, seq080085OnTalk, startMan0l1Content, warpToPrivateArea
 
 AFTER_WARP_NOTICE = true
 
@@ -327,7 +327,7 @@ local talk = {
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent600")
 			quest:StartSequence(SEQ_040)
 			player:EndEvent()
-			warpToEcho(player, 230, 5)
+			warpToPrivateArea(player, 230, 5)
 			return true
 		end,
 	},
@@ -358,7 +358,7 @@ local talk = {
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent615")
 			quest:StartSequence(SEQ_065)
 			player:EndEvent()
-			GetWorldManager():DoZoneChange(player, 128, nil, 0, 15, -42.0, 37.678, 155.694, -1.25)
+			GetWorldManager():WarpToPublicArea(player, -42.0, 37.678, 155.694, -1.25)
 			return true
 		end,
 		[WINDWORN_CORPSE] = delegateAndEnd("processEvent610_2"),
@@ -486,7 +486,7 @@ function seq007OnTalk(player, quest, npc, classId)
 			saveCounter(quest, CNTR_SEQ7_MSK, 3)
 			player:EndEvent()
 			quest:UpdateENPCs()
-			warpToEcho(player, 230, 3)
+			warpToPrivateArea(player, 230, 3)
 			return true
 		elseif subseqMsk == 0 then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent035")
@@ -578,7 +578,7 @@ local push = {
 			end
 			player:EndEvent()
 			quest:UpdateENPCs()
-			GetWorldManager():DoZoneChange(player, 230, nil, 0, 15, player.positionX, player.positionY, player.positionZ, player.rotation)
+			GetWorldManager():WarpToPublicArea(player)
 			return true
 		end,
 	},
@@ -600,7 +600,7 @@ local push = {
 			player:EndEvent()
 			quest:NewNpcLsMsg(1)
 			quest:StartSequence(SEQ_090)
-			GetWorldManager():DoZoneChange(player, 230, nil, 0, 15, player.positionX, player.positionY, player.positionZ, player.rotation)
+			GetWorldManager():WarpToPublicArea(player)
 			return true
 		end,
 	},
@@ -693,7 +693,7 @@ local function sisipuEmote(player, quest, npc, eventName)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent602")
 			player:EndEvent()
 			quest:StartSequence(SEQ_048)
-			GetWorldManager():DoZoneChange(player, 230, nil, 0, 15, player.positionX, player.positionY, player.positionZ, player.rotation)
+			GetWorldManager():WarpToPublicArea(player)
 			return true
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent601_8")
@@ -822,10 +822,10 @@ function failEscort(player, quest, duty, contentArea)
 	quest:StartSequence(SEQ_048)
 	player:SetHP(player:GetMaxHP())
 	endMan0l1Content(player, duty, contentArea)
-	GetWorldManager():DoZoneChange(player, 128, nil, 0, 15, -63.25, 33.15, 164.51, 0.8)
+	GetWorldManager():WarpToPublicArea(player, -63.25, 33.15, 164.51, 0.8)
 end
 
-function warpToEcho(player, zoneId, privateAreaType)
+function warpToPrivateArea(player, zoneId, privateAreaType)
 	GetWorldManager():DoZoneChange(player, zoneId, "PrivateAreaMasterPast", privateAreaType, 15, player.positionX, player.positionY, player.positionZ, player.rotation)
 end
 

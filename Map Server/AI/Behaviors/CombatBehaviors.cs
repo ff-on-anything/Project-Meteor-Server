@@ -58,6 +58,7 @@ namespace Meteor.Map.AI.Behaviors
             {
                 if (Actor.IsEngaged() && (granted & Channels.Target) != 0)
                 {
+                    brain.EmitDeaggro("noHate");
                     brain.Disengage();
                     brain.Bb["returnHome"] = true;
                 }
@@ -168,13 +169,13 @@ namespace Meteor.Map.AI.Behaviors
             if (inRange && !mover.IsMoving)
             {
                 // Stepping aside for a mob that arrived next to it: one step at a time.
-                if ((DateTime.Now - lastSpreadStep).TotalSeconds < SPREAD_STEP_SECONDS)
+                if ((GameClock.Now - lastSpreadStep).TotalSeconds < SPREAD_STEP_SECONDS)
                 {
                     mover.Stop();
                     brain.Face(target);
                     return true;
                 }
-                lastSpreadStep = DateTime.Now;
+                lastSpreadStep = GameClock.Now;
             }
             if (!mover.MoveTo(stop, Mover.MOVE_STATE_RUN, 0.0f))
                 brain.Face(target);
@@ -189,7 +190,7 @@ namespace Meteor.Map.AI.Behaviors
             MeleeSpread.Stop mine;
             lock (spreads)
             {
-                DateTime now = DateTime.Now;
+                DateTime now = GameClock.Now;
                 if (!spreads.TryGetValue(target.Id, out var sol) || (now - sol.At).TotalSeconds > SPREAD_FRESH_SECONDS || !sol.Stops.ContainsKey(Actor.Id))
                 {
                     sol = new SpreadSolution { At = now, Stops = new Dictionary<uint, MeleeSpread.Stop>() };
@@ -307,6 +308,7 @@ namespace Meteor.Map.AI.Behaviors
             {
                 returning = true;
                 brain.Bb["returning"] = true;
+                brain.EmitDeaggro("leash");
                 brain.Disengage();
             }
             if (returning)

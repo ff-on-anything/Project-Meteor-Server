@@ -3,6 +3,7 @@ using Xunit;
 namespace Meteor.Map.Tests.Formulas
 {
     // MP costs: ceil(base(level) x permille / 1000), as the client's calculateCommandCost.
+    [Covers("formulas.commandCostBase", "formulas.mpCost")]
     [Collection("engines")]
     public sealed class DamageCostTests
     {

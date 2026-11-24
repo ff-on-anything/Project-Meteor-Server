@@ -152,6 +152,14 @@ Lv41 1621.7 gives 1621 at 1.0 and 1946 at 1.2; Lv67 9101.1 gives 8373 at 0.92.
 Lv26 603 also shows in `party_battle_leve` f927, `war_quest_update2` f640 and
 `gridania_to_coerthas` f1331.
 
+## Action data
+
+| What | Source | Trust | Our part |
+|---|---|---|---|
+| Level, TP cost, MP cost, cast and recast of every player action (`server_battle_commands`) | [`[CL-COMMAND]`](#cl-command) | Game files | — |
+| Steel Cyclone costs 1000 TP | [`[CL-COMMAND]`](#cl-command); [`[HF122A]`](#hf122a) cut it from 2000 | Game files + Official | — |
+| Range | Not compared: the client's range column reads 15 for melee weaponskills and self buffs, so it is not the server's reach check | — | — |
+
 ## Physical damage
 
 `Battle/Formulas.lua`, called by `Battle/Actions.lua`. A player's auto-attack on a monster is
@@ -161,7 +169,7 @@ Lv26 603 also shows in `party_battle_leve` f927, `war_quest_update2` f640 and
 
 | What | Source | Trust | Our part |
 |---|---|---|---|
-| Auto-attacks follow weapon Damage, weaponskills DPS | Player tests (Mocchi, Kaeko) | Player test | — |
+| Auto-attacks follow weapon Damage, weaponskills DPS | [`[JPF-49642]`](#jpf-49642); player tests (Kaeko) | Official | — |
 | 1.6 per Damage, the delay exponents, the level factor slopes | Fit to [CAP-AA](#cap-aa) | Capture | The fit is ours |
 | Level scale: flat to Lv27, ×1.68 at Lv50 (+1 Damage = +2.0 per auto-attack at Lv50) | [BG-P24](#bg-p24): +2.2 per Damage, +0.21 per 0.01 DPS at Lv50; [CAP-AA](#cap-aa) / [CAP-WS](#cap-ws) at Lv26-27 | Player test, capture | The linear ramp between them is ours |
 | DEF cut on a monster: a level-typical monster takes 25% less | Ours | — | Ratio form is ours |
@@ -205,10 +213,10 @@ weaponskills, spells and abilities give none.
 
 | What | Source | Trust | Our part |
 |---|---|---|---|
-| A player gains `round(100 × delay × (1 + Store TP ÷ 1000))` per landed swing | Private retail captures: Lv50 Dragoon +326 with a 3.1 s lance and the +5% Store TP trait, Lv50 Warrior +400 with a 4.0 s axe. Frames not listed here | Capture | Split across a fist weapon's two hits, extra hits at half a swing |
-| A monster gains 300 per landed auto-attack | Private retail captures, including the Ifrit fight. Frames not listed here | Capture | — |
-| A player hit for D gains `ceil(D × 4.5 e^(−0.065 L))` | Fit to private captures: k ≈ 0.83 at Lv26, 0.78 at Lv27, 0.17–0.18 at Lv50 | Capture | The fit is ours |
-| A monster hit for D gains `ceil(D × 1600 ÷ max HP)` | Fit to private captures: k 3.135 (Lv30, 550 HP), 1.71–1.91 (Lv30, 770 HP), 2.49 (Lv25, 679 HP), 3.71 (~437 HP); Ifrit 0.048–0.053 at about 32,000 HP | Capture | The fit is ours |
+| A player gains `round(100 × delay × (1 + Store TP ÷ 1000))` per landed swing | [`[CAP-TP]`](#cap-tp): Lv50 Dragoon +326 with a 3.1 s lance and the +5% Store TP trait, Lv50 Warrior +400 with a 4.0 s axe. Frames not listed here | Capture | Split across a fist weapon's two hits, extra hits at half a swing |
+| A monster gains 300 per landed auto-attack | [`[CAP-TP]`](#cap-tp), including the Ifrit fight | Capture | — |
+| A player hit for D gains `ceil(D × 4.5 e^(−0.065 L))` | Fit to [`[CAP-TP]`](#cap-tp): k ≈ 0.83 at Lv26, 0.78 at Lv27, 0.17–0.18 at Lv50 | Capture | The fit is ours |
+| A monster hit for D gains `ceil(D × 1600 ÷ max HP)` | Fit to [`[CAP-TP]`](#cap-tp): k 3.135 (Lv30, 550 HP), 1.71–1.91 (Lv30, 770 HP), 2.49 (Lv25, 679 HP), 3.71 (~437 HP); Ifrit 0.048–0.053 at about 32,000 HP | Capture | The fit is ours |
 
 ## Monster movement
 
@@ -312,6 +320,10 @@ weaponskills, spells and abilities give none.
 - <a id="cl-compat"></a>**CL-COMPAT**: the client `compatibility` sheet (219 rows, one column per class id),
   read by client Lua `itemBaseClass_common.getItemCompatibilityData` as value / 100. Shipped as
   `Data/sql/gamedata_compatibility.sql` (Shaelou, 2021); its 119 item rows (1001+) match the sheet.
+- <a id="cl-command"></a>**CL-COMMAND**: the 1.23b client `command` sheet (build 2012.09.19.0001) as XIVLegacy decoded
+  it (`xivl-client-data`, `derived/command_battle_params.csv`): level, TP, MP per mille, cast and
+  recast per action. Our copy for the tests is `Tests/Map Server Tests/Data/actions.csv`, built by
+  `build_action_reference.py` in the same folder.
 - <a id="cl-exp"></a>**CL-EXP**: client Lua `charabaseclass_battle`, EXP table near line 1892, via ffxivDecomp
   (mislabelled `getMagicAttack` there). Levels 1–49 sum to 1,781,150.
 
@@ -323,6 +335,16 @@ weaponskills, spells and abilities give none.
   materia sheet.
 
 ### Our code
+
+- <a id="code-rates"></a>**CODE-RATES**: `Data/scripts/Battle/Formulas.lua`: the bases, slopes and clamps of `hitRate`,
+  `critRate`, `critMultiplier`, `parryRate`, `blockRate` and `blockReduction`. Chosen to sit inside
+  the captured counts and player tests; no source fixes them. Tests check the shape (bounds, slopes,
+  which side wins), not the numbers. Also `actions.basePotencyScale`.
+- <a id="code-stats"></a>**CODE-STATS**: `Data/scripts/Battle/Stats.lua`: the HP, MP, attack, DEF and weapon Damage
+  curves between the sourced anchors, monster MP and the caster ×5. Tests check that nothing falls
+  as a level is gained.
+- <a id="code-enmity"></a>**CODE-ENMITY**: `Data/scripts/Battle/Actions.lua` `enmityScale`: Antagonize ×1.5 (×1.65 at
+  tier 2), Sentinel ×1.2. No source recorded.
 
 - <a id="code-exp"></a>**CODE-EXP**: `Map Server/Actors/Chara/Ai/Utils/BattleUtils.cs`: `BASEEXP` and `GetBaseEXP`,
   from the original Meteor code. No source is given for either.

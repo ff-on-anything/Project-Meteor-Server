@@ -37,7 +37,7 @@ namespace Meteor.Map.actors.chara.ai.state
             base(owner, target)
         {
             this.startPos = GetLatestPos();
-            this.startTime = DateTime.Now;
+            this.startTime = GameClock.Now;
             this.spell = Server.GetWorldManager().GetBattleCommand(spellId);
             var returnCode = spell.CallLuaFunction(owner, "onMagicPrepare", owner, target, spell);
 
@@ -97,7 +97,7 @@ namespace Meteor.Map.actors.chara.ai.state
                     if (owner is Player)
                     {
                         // todo: modify spellSpeed based on modifiers and stuff
-                        ((Player)owner).SendStartCastbar(spell.id, Utils.UnixTimeStampUTC(DateTime.Now.AddMilliseconds(spellSpeed)));
+                        ((Player)owner).SendStartCastbar(spell.id, Utils.UnixTimeStampUTC(GameClock.Now.AddMilliseconds(spellSpeed)));
                     }
                     SendChant(ChantFor(spell.castType, (byte)((spell.castType & 0xF) << 4)));
                     owner.DoBattleAction(spell.id, (uint) 0x6F000000 | spell.castType, new CommandResult(target.Id, 30128, 1, 0, 1)); //You begin casting (6F000002: BLM, 6F000003: WHM, 0x6F000008: BRD)
@@ -216,7 +216,7 @@ namespace Meteor.Map.actors.chara.ai.state
                 return false;
 
             // A late stop update: the player had already stopped when the cast began.
-            if (owner is Player && owner.moveState == 0 && (DateTime.Now - startTime).TotalMilliseconds < MOVE_GRACE_MS)
+            if (owner is Player && owner.moveState == 0 && (GameClock.Now - startTime).TotalMilliseconds < MOVE_GRACE_MS)
             {
                 startPos = pos;
                 return false;

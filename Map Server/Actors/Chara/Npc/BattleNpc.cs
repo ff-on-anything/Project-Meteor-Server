@@ -159,7 +159,7 @@ namespace Meteor.Map.Actors
             if (parts.Length < 6 || !parts[3].Equals("monster", StringComparison.OrdinalIgnoreCase)
                 || !FamilyHoverHeight.TryGetValue(parts[4].ToLowerInvariant(), out float h))
                 return 0f;
-            return (float)Math.Round(h + 0.1f * Program.Random.Next(-2, 3), 1);
+            return (float)Math.Round(h + 0.1f * Dice.Shared.Next(-2, 3), 1);
         }
 
         // Which kind profile (ai/kinds/<kind>.lua) the brain starts from.

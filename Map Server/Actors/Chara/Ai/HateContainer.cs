@@ -19,6 +19,7 @@ along with Project Meteor Server. If not, see <https:www.gnu.org/licenses/>.
 ===========================================================================
 */
 
+using Meteor.Common;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -110,6 +111,7 @@ namespace Meteor.Map.actors.chara.ai
             if (target == null || target == owner || !Allows(target) || HasHateForTarget(target))
                 return;
             hateList.Add(target, new HateEntry(target, 1, 0, true));
+            EmitChange(target, 0);
             if (target is Player player && owner.IsAlive())
                 player.StartBattleMusic();
             if (owner is BattleNpc bnpc)
@@ -129,6 +131,7 @@ namespace Meteor.Map.actors.chara.ai
             }
             if (enmity > 0 && hateList.TryGetValue(target, out var entry))
                 entry.cumulativeEnmity = Math.Max(entry.cumulativeEnmity, enmity);
+            EmitChange(target, 0);
         }
 
         // A negative change lowers enmity (Chameleon, Freeze) but never adds someone to the list.
@@ -144,6 +147,15 @@ namespace Meteor.Map.actors.chara.ai
             long enmity = Math.Clamp((long)entry.cumulativeEnmity + damage, 0, uint.MaxValue);
             entry.cumulativeEnmity = (uint)enmity;
             ApplySpreadCap();
+            EmitChange(target, damage);
+        }
+
+        private void EmitChange(Character target, int delta)
+        {
+            if (!Telemetry.On || !hateList.TryGetValue(target, out var entry))
+                return;
+            Telemetry.Emit("enmity.change", owner.Id, target.Id, ("delta", delta), ("cumulative", entry.cumulativeEnmity),
+                ("volatile", entry.volatileEnmity), ("top", GetMostHatedTarget()?.Id ?? 0));
         }
 
         // Nobody holds more than 27000 enmity over the lowest entry; the excess is dropped.

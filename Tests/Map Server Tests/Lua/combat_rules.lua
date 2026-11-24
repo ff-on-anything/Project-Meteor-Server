@@ -548,10 +548,20 @@ function potionLandings(itemId, statLevel, tries)
     for id = 1, 200 do mods[id] = statLevel end
     local user = chara({ class = 23, mods = mods })
     local mob = chara({ player = false })
-    math.randomseed(1234)
-    withStatusRows(function()
+    -- The same rolls for every call: math.random is the server's shared dice.
+    local savedRandom, state = math.random, 1234
+    math.random = function(m, n)
+        state = (state * 1103515245 + 12345) % 2147483648
+        local r = state / 2147483648
+        if m == nil then return r end
+        if n == nil then m, n = 1, m end
+        return m + math.floor(r * (n - m + 1))
+    end
+    local ok, err = pcall(withStatusRows, function()
         for _ = 1, tries do items.use(user, mob, itemId, container()) end
     end)
+    math.random = savedRandom
+    if not ok then error(err, 0) end
     return #mob.added
 end
 

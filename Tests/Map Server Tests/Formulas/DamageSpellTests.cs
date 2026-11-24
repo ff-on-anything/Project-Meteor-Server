@@ -4,6 +4,7 @@ namespace Meteor.Map.Tests.Formulas
 {
     // Attack spells from a level-typical Lv50 thaumaturge, without the random spread. Magnitudes and
     // the INT weight are the client command sheet's.
+    [Covers("formulas.spellDamage")]
     [Collection("engines")]
     public sealed class DamageSpellTests
     {

@@ -19,6 +19,7 @@ along with Project Meteor Server. If not, see <https:www.gnu.org/licenses/>.
 ===========================================================================
 */
 
+using Meteor.Common;
 using System;
 using Meteor.Map.Actors;
 using Meteor.Map.actors.chara.player;
@@ -64,7 +65,7 @@ namespace Meteor.Map.actors.chara.ai.state
             this.package = package;
             this.slot = slot;
             this.itemId = itemId;
-            startTime = DateTime.Now;
+            startTime = GameClock.Now;
 
             // Using an item on a battle npc hands it over (feeding a caravan chocobo).
             if (target != null && target != owner && target.Brain != null)

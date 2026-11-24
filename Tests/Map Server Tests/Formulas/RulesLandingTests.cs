@@ -3,6 +3,7 @@ using Xunit;
 namespace Meteor.Map.Tests.Formulas
 {
     // Status landing chance (formulas.statusLandChance and the sleep spells).
+    [Covers("formulas.statusLandChance")]
     [Collection("engines")]
     public sealed class RulesLandingTests
     {

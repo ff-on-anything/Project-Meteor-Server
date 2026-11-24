@@ -3,6 +3,7 @@ using Xunit;
 namespace Meteor.Map.Tests.Formulas
 {
     // Enmity the action and status scripts generate, against the retail enmity tests.
+    [Covers("actions.comboed")]
     [Collection("engines")]
     public sealed class RulesEnmityTests
     {

@@ -1,3 +1,4 @@
+using Meteor.Common;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -42,7 +43,7 @@ namespace Meteor.Map.Actors
             {
                 if (results.Count >= MAX_ITEMS_PER_KILL)
                     return results;
-                if (Program.Random.Next(10000) < entry.rate)
+                if (Dice.Shared.Next(10000) < entry.rate)
                     results.Add(Make(entry));
             }
 
@@ -50,12 +51,12 @@ namespace Meteor.Map.Actors
             {
                 if (results.Count >= MAX_ITEMS_PER_KILL)
                     break;
-                if (Program.Random.Next(10000) >= group.First().groupRate)
+                if (Dice.Shared.Next(10000) >= group.First().groupRate)
                     continue;
                 int total = group.Sum(e => e.rate);
                 if (total <= 0)
                     continue;
-                int pick = Program.Random.Next(total);
+                int pick = Dice.Shared.Next(total);
                 foreach (var entry in group)
                 {
                     pick -= entry.rate;
@@ -72,11 +73,11 @@ namespace Meteor.Map.Actors
         private static DropResult Make(DropEntry entry)
         {
             byte quality = entry.quality;
-            if (quality == 1 && entry.hqRate > 0 && Program.Random.Next(10000) < entry.hqRate)
+            if (quality == 1 && entry.hqRate > 0 && Dice.Shared.Next(10000) < entry.hqRate)
                 quality = 2;
             int quantity = (int)entry.minQty;
             if (entry.maxQty > entry.minQty)
-                quantity = Program.Random.Next((int)entry.minQty, (int)entry.maxQty + 1);
+                quantity = Dice.Shared.Next((int)entry.minQty, (int)entry.maxQty + 1);
             return new DropResult { itemId = entry.itemId, quantity = quantity, quality = quality };
         }
     }

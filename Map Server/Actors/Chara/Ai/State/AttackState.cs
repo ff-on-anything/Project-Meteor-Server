@@ -40,7 +40,7 @@ namespace Meteor.Map.actors.chara.ai.state
             base(owner, target)
         {
             this.canInterrupt = false;
-            this.startTime = DateTime.Now;
+            this.startTime = GameClock.Now;
 
             owner.ChangeState(SetActorStatePacket.MAIN_STATE_ACTIVE);
             ChangeTarget(target);
@@ -85,10 +85,10 @@ namespace Meteor.Map.actors.chara.ai.state
                     }
                     else
                     {
-                        attackTime = DateTime.Now.AddMilliseconds(RETRY_MS);
+                        attackTime = GameClock.Now.AddMilliseconds(RETRY_MS);
                         return false;
                     }
-                    attackTime = DateTime.Now.AddMilliseconds(owner.GetAttackDelayMs());
+                    attackTime = GameClock.Now.AddMilliseconds(owner.GetAttackDelayMs());
                 }
             }
             return false;
@@ -210,14 +210,23 @@ namespace Meteor.Map.actors.chara.ai.state
 
         private bool CanAttack()
         {
+            string gate = FailedAttackGate();
+            if (gate != null && Telemetry.On)
+                Telemetry.Emit("action.check", owner.Id, target?.Id ?? 0, ("command", 22104), ("verdict", gate));
+            return gate == null;
+        }
+
+        // The first check an auto-attack fails, or null when it can swing.
+        private string FailedAttackGate()
+        {
             if (!owner.isAutoAttackEnabled || Meteor.Map.AI.Factions.IsFriendly(target, owner))
             {
-                return false;
+                return "autoAttackOffOrSameSide";
             }
 
             if (target == null)
             {
-                return false;
+                return "noTarget";
             }
 
             // todo: shouldnt need to check if owner is dead since all states would be cleared
@@ -227,34 +236,34 @@ namespace Meteor.Map.actors.chara.ai.state
                     ((BattleNpc)owner).hateContainer.ClearHate(target);
 
                 owner.aiContainer.ChangeTarget(null);
-                return false;
+                return "dead";
             }
             else if (!owner.IsValidTarget(target, ValidTarget.Enemy) || !owner.aiContainer.GetTargetFind().CanTarget(target, false, true))
             {
-                return false;
+                return "target";
             }
             // todo: use a mod for melee range
             else if (owner.CheckRange(target, owner.GetAttackRange(), 0, HEIGHT_LIMIT * 2) != 0)
             {
-                if (owner is Player && (DateTime.Now - lastRangeMessage).TotalSeconds >= RANGE_MESSAGE_SECONDS)
+                if (owner is Player && (GameClock.Now - lastRangeMessage).TotalSeconds >= RANGE_MESSAGE_SECONDS)
                 {
-                    lastRangeMessage = DateTime.Now;
+                    lastRangeMessage = GameClock.Now;
                     //The target is too far away
                     ((Player)owner).SendGameMessage(Server.GetWorldManager().GetActor(), 32537, 0x20);
                 }
-                return false;
+                return "range";
             }
             else if (owner is Player && !owner.FacesTarget(target))
             {
                 // Retail's text for an auto-attack refused for facing (no "face your target" text exists).
-                if ((DateTime.Now - lastRangeMessage).TotalSeconds >= RANGE_MESSAGE_SECONDS)
+                if ((GameClock.Now - lastRangeMessage).TotalSeconds >= RANGE_MESSAGE_SECONDS)
                 {
-                    lastRangeMessage = DateTime.Now;
+                    lastRangeMessage = GameClock.Now;
                     ((Player)owner).SendGameMessage(Server.GetWorldManager().GetActor(), 32537, 0x20);
                 }
-                return false;
+                return "facing";
             }
-            return true;
+            return null;
         }
 
         public override void Cleanup()
