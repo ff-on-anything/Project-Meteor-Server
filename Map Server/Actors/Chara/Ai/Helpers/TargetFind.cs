@@ -342,6 +342,9 @@ namespace Meteor.Map.actors.chara.ai
             if (target == null)
                 return false;
 
+            if (target.untargetable && target != owner)
+                return false;
+
             //This skill can't be used on a corpse and target is dead
             if ((validTarget & ValidTarget.Corpse) == 0 && target.IsDead())
                 return false;

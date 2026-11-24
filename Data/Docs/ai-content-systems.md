@@ -119,14 +119,3 @@ Starting content: from Lua, `StartContent(name, variant, area, player, opts)`; f
 `ContentManager.Start`. Dev: `!content start <name> [variant]`, `!content list|win|fail|phase`,
 and `!ai show|add|remove|reset` on a targeted npc.
 
-## Data
-
-Example pools: `Data/sql/seed/seed_ai_content_examples.sql` (stand-in models). Saved campaign state:
-`server_content_state`. Lockouts: `characters_content_lockouts`.
-
-## Limits
-
-- Hit points are 16-bit in the client's character work; spawn specs clamp `hp` to 32767.
-- The client director class for hamlet battles is not known; `HamletDefenseAleport` borrows an
-  occupancy director and sends no score widget.
-- Caravan and hamlet routes, waves and numbers are placeholders until checked against captures.

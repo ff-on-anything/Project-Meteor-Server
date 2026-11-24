@@ -151,6 +151,13 @@ namespace Meteor.Map.actors.chara.ai.state
             if (owner is Player || owner is Ally)
                 anim = (25 << 24 | 1 << 12);
 
+            if (owner is BattleNpc swinger && owner.Brain != null && swinger.PickAutoAttack(owner.Brain.Rng) is BattleNpc.AutoAttackEntry own)
+            {
+                attackCommand.id = own.commandId;
+                anim = own.animation;
+                attackCommand.basePotency = own.potency;
+            }
+
             attackCommand.battleAnimation = anim;
 
             if (owner.CanUse(target, attackCommand))

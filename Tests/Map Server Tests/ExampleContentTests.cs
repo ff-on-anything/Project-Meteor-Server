@@ -103,16 +103,16 @@ namespace Meteor.Map.Tests
             var enc = Start("InstanceRaidHyperIfrit");
             Assert.Equal("hyper", enc.Variant);
             var boss = enc.Group("boss").Single();
+            // Nine markers and no IfritHotAir: in the hyper fight Ifrit casts Sear himself.
+            Assert.Equal(9, enc.Group("helpers").Count);
             Run(1);
-            Assert.Equal("p1", enc.Phase);
-            boss.DelHP(boss.GetMaxHP() / 2);
+            Assert.True(enc.Phase == "fight", LastError());
+            Kill(boss);
             Run(1);
-            Assert.Equal("nails", enc.Phase);
-            Assert.Equal(4, enc.Group("nails").Count);
-            foreach (var n in enc.Group("nails"))
-                Kill(n);
-            Run(6);
-            Assert.True(enc.Phase == "p2", LastError());
+            Assert.True(boss.IsAlive(), "Ifrit can't fall before his last Hellfire");
+            Call(enc, "enterNails");
+            Run(2);
+            Assert.True(enc.Group("nails").Count == 4, LastError());
         }
 
         [Fact]

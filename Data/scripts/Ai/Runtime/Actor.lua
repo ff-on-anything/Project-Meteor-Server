@@ -374,6 +374,30 @@ function ActorObject:stop() self.cs.aiContainer.mover:Stop() end
 function ActorObject:animate(id) self.cs:PlayAnimation(id, false) end
 function ActorObject:emote(id) self.cs:PlayAnimation(id, false) end
 
+-- Staging for scripted fights: a result on the actor itself (readies, markers, vanish, phase
+-- lines), the readies chant, the sub-state mode bits, and whether players can select and hit it.
+function ActorObject:playAction(command, anim, text, effect) self.cs:PlayAction(command, anim, text or 0, effect or 1) end
+function ActorObject:chant(id) self.cs:SetChant(id) end
+function ActorObject:mode(bits) self.cs:SetSubStateMode(bits) end
+function ActorObject:targetable(on) self.cs:SetTargetable(on ~= false) end
+
+-- Stands still and stops swinging until released; moves it is told to use still go off.
+function ActorObject:hold(on)
+	if on == false then
+		self:remove("scriptHold")
+	elseif not self:has("scriptHold") then
+		self:add("Hold", { id = "scriptHold", channels = { "Move" } })
+	end
+	self.cs.isAutoAttackEnabled = on == false
+end
+
+-- swings: { { command, anim, potency, weight }, ... }, picked by weight each swing; {} for the
+-- generic swing. Potency is in percent of an ordinary swing.
+function ActorObject:autoAttacks(swings)
+	self.cs:ClearAutoAttacks()
+	for _, s in ipairs(swings) do self.cs:AddAutoAttack(s[1], s[2], s[3] or 100, s[4] or 1) end
+end
+
 -- Shows a line from this actor's display name to the encounter's participants (or near players).
 function ActorObject:say(textId, ...)
 	local enc = self:encounter()

@@ -1000,6 +1000,7 @@ function __Area:UpdateActorPosition(actor) end
 ---@field TEXT_LOOT_LIST_ADDED number
 ---@field TEXT_OBTAIN number
 ---@field TEXT_OBTAIN_GIL number
+---@field autoAttacks AutoAttackEntry[]
 ---@field detectionType DetectionType
 ---@field dropListId number
 ---@field genusId number
@@ -1009,12 +1010,18 @@ function __Area:UpdateActorPosition(actor) end
 ---@field leveDirector GuildleveDirector
 ---@field linkType number
 ---@field neutral boolean
+---@field noExp boolean
 ---@field poolId number
 ---@field poolMods ModifierList
 ---@field spawnMods ModifierList
 ---@field HoverHeight number
 ---@field Kind string
 local __BattleNpc = {}
+---@param commandId number
+---@param animation number
+---@param potency number
+---@param weight number
+function __BattleNpc:AddAutoAttack(commandId, animation, potency, weight) end
 ---@param profile? any
 ---@param overrides? any
 function __BattleNpc:AttachBrain(profile, overrides) end
@@ -1026,6 +1033,7 @@ function __BattleNpc:CanAttack() end
 ---@param error? CommandResult
 ---@return boolean
 function __BattleNpc:CanUse(target, spell, error) end
+function __BattleNpc:ClearAutoAttacks() end
 function __BattleNpc:ClearEnmityIndicator() end
 ---@param tick any
 function __BattleNpc:Despawn(tick) end
@@ -1086,6 +1094,9 @@ function __BattleNpc:OnHateAdded(target) end
 function __BattleNpc:OnHateListEmptied() end
 function __BattleNpc:OnLinkHateAdded() end
 function __BattleNpc:OnSpawn() end
+---@param rng SeededRandom
+---@return AutoAttackEntry
+function __BattleNpc:PickAutoAttack(rng) end
 ---@param tick any
 ---@param packets? any[]
 function __BattleNpc:PostUpdate(tick, packets) end
@@ -1110,6 +1121,13 @@ function __BattleNpc:StateSubByte() end
 function __BattleNpc:Update(tick) end
 ---@param newTarget Character
 function __BattleNpc:UpdateEnmityIndicator(newTarget) end
+
+---@class AutoAttackEntry
+---@field animation number
+---@field commandId number
+---@field potency number
+---@field weight number
+local __AutoAttackEntry = {}
 
 ---@class AetheryteWork
 ---@field clearTime number
@@ -1335,12 +1353,14 @@ local __Work = {}
 ---@field factionId number
 ---@field hateContainer HateContainer
 ---@field hpThresholds any
+---@field invulnerable boolean
 ---@field isAutoAttackEnabled boolean
 ---@field isMovingToSpawn boolean
 ---@field isStatic boolean
 ---@field lastActionTime any
 ---@field lastAttackedTime any
 ---@field modelId number
+---@field moveDamageScale number
 ---@field newMainState number
 ---@field ownerChara Character
 ---@field perception Perception
@@ -1351,6 +1371,7 @@ local __Work = {}
 ---@field spawnZ number
 ---@field statusEffects StatusEffectContainer
 ---@field tags string[]
+---@field untargetable boolean
 ---@field work Work
 ---@field Brain Brain
 ---@field TargetChara Character
@@ -1642,6 +1663,11 @@ function __Character:OnWeaponSkill(state, actions, skill, errors) end
 ---@param maxPath? number
 ---@param polyRadius? number
 function __Character:PathTo(x, y, z, stepSize, maxPath, polyRadius) end
+---@param commandId number
+---@param animation number
+---@param textId number
+---@param effect number
+function __Character:PlayAction(commandId, animation, textId, effect) end
 ---@param animId number
 ---@param onlySelf? boolean
 function __Character:PlayAnimation(animId, onlySelf) end
@@ -1675,6 +1701,8 @@ function __Character:SendParalyzedResult(commandId, stopCast) end
 ---@param modifier number
 ---@param value number
 function __Character:SetBaseStat(modifier, value) end
+---@param chant number
+function __Character:SetChant(chant) end
 ---@param group ContentGroup
 function __Character:SetCurrentContentGroup(group) end
 ---@param hp number
@@ -1694,6 +1722,8 @@ function __Character:SetProc(procId, val) end
 ---@param player Player
 ---@param graphicNum number
 function __Character:SetQuestGraphic(player, graphicNum) end
+---@param selectable boolean
+function __Character:SetSelectable(selectable) end
 ---@param size number
 function __Character:SetSize(size) end
 ---@param statId number
@@ -1703,6 +1733,10 @@ function __Character:SetStat(statId, val) end
 ---@param modifier number
 ---@param value number
 function __Character:SetStatLayer(layer, modifier, value) end
+---@param mode number
+function __Character:SetSubStateMode(mode) end
+---@param targetable boolean
+function __Character:SetTargetable(targetable) end
 ---@overload fun(self: Character, name: string, val: number): nil
 ---@param name string
 ---@param val number
@@ -2651,6 +2685,8 @@ function __Player:SendSeamlessZoneInPackets() end
 ---@param commandId number
 ---@param endTime number
 function __Player:SendStartCastbar(commandId, endTime) end
+---@param spawnType number
+function __Player:SendWarpLock(spawnType) end
 ---@param world WorldManager
 ---@param spawnType number
 function __Player:SendZoneInPackets(world, spawnType) end
@@ -3124,6 +3160,7 @@ function __ContentManager.TickArea(area) end
 ---@field Children Encounter[]
 ---@field Director Director
 ---@field ElapsedMs number
+---@field HasBlockers boolean
 ---@field IsOver boolean
 ---@field IsRunning boolean
 ---@field Name string
@@ -3137,6 +3174,11 @@ function __ContentManager.TickArea(area) end
 ---@field State EncounterState
 ---@field Variant string
 local __Encounter = {}
+---@param name string
+---@param x number
+---@param z number
+---@param radius number
+function __Encounter:AddBlocker(name, x, z, radius) end
 ---@param child Encounter
 ---@return Encounter
 function __Encounter:AddChild(child) end
@@ -3173,6 +3215,8 @@ function __Encounter:Adopt(c, group) end
 ---@param textId number
 ---@param ... any
 function __Encounter:Broadcast(textId, ...) end
+---@param name string
+function __Encounter:ClearBlocker(name) end
 ---@param id number
 function __Encounter:ClearHazard(id) end
 function __Encounter:ClearHazards() end
@@ -3288,7 +3332,21 @@ function __Encounter:Spawn(spec) end
 ---@param specTable any
 ---@return BattleNpc
 function __Encounter:SpawnActor(specTable) end
+---@param classId number
+---@param uniqueId string
+---@param x number
+---@param y number
+---@param z number
+---@param layoutId number
+---@param instanceId number
+---@return Npc
+function __Encounter:SpawnMapObject(classId, uniqueId, x, y, z, layoutId, instanceId) end
 function __Encounter:Start() end
+---@param mover Character
+---@param from any
+---@param dest any
+---@return any
+function __Encounter:SteerAround(mover, from, dest) end
 function __Encounter:Tick() end
 ---@param reason? string
 function __Encounter:Win(reason) end
@@ -3309,10 +3367,12 @@ __EncounterState = {}
 ---@field Id number
 ---@field LingerUntil number
 ---@field Name string
+---@field OnFire ScriptCallback
 ---@field OnResolve ScriptCallback
 ---@field Resolved boolean
 ---@field Shape Shape
 ---@field Source Character
+---@field Spare ScriptCallback
 ---@field Active boolean
 local __Hazard = {}
 ---@param c Character
@@ -5749,12 +5809,14 @@ function __HateContainer:GetTarget() end
 function __HateContainer:HasHateForTarget(target) end
 ---@param self Character
 function __HateContainer:Prune(self) end
+function __HateContainer:Restore() end
 ---@param mode string
 ---@param opts ScriptParams
 function __HateContainer:SetMode(mode, opts) end
 ---@param mode string
 ---@param opts any
 function __HateContainer:SetModeFrom(mode, opts) end
+function __HateContainer:Snapshot() end
 ---@param target Character
 ---@param damage number
 function __HateContainer:UpdateHate(target, damage) end
@@ -9749,6 +9811,17 @@ local __SetPlayerItemStoragePacket = {}
 ---@param sourceActorId number
 ---@return any
 function __SetPlayerItemStoragePacket.BuildPacket(sourceActorId) end
+
+---@class SetPlayerTimerPacket
+---@field CODE_WARP_LOCK number
+---@field OPCODE number
+---@field PACKET_SIZE number
+local __SetPlayerTimerPacket = {}
+---@param playerActorID number
+---@param code number
+---@param arg number
+---@return any
+function __SetPlayerTimerPacket.BuildPacket(playerActorID, code, arg) end
 
 ---@class SetPlayerTitlePacket
 ---@field OPCODE number

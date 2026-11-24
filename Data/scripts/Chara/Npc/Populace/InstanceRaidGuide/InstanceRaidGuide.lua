@@ -15,9 +15,19 @@ function init(npc)
 	end
 end
 
+-- Louisoix stands in several quests at once; the one that marks him over his head has the talk.
+function markedQuest(quests, npc)
+	local classId = npc:GetActorClassId()
+	for _, quest in ipairs(quests) do
+		local ok, flag = pcall(function() return quest:GetQuestState():GetENpc(classId).questFlagType end)
+		if ok and flag ~= nil and flag ~= 0 then return quest end
+	end
+	return quests[1]
+end
+
 function onEventStarted(player, npc, eventType, eventName)
 	-- Guides that open a story raid (Hodder, Louisoix) hand the talk to the quest on that step.
-	local quest = arrayToTable(player:GetQuestsForNpcEvent(npc, eventType))[1]
+	local quest = markedQuest(arrayToTable(player:GetQuestsForNpcEvent(npc, eventType)), npc)
 	if quest ~= nil and eventType == ETYPE_TALK then
 		quest:OnTalk(player, npc)
 		return

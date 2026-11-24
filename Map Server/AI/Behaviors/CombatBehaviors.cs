@@ -119,6 +119,18 @@ namespace Meteor.Map.AI.Behaviors
                 brain.Face(target);
                 return;
             }
+            if (Actor.content is Encounter enc && enc.HasBlockers && dist > 0.01f)
+            {
+                var myPos = Actor.GetPosAsVector3();
+                float k = (dist - max) / dist;
+                var stop = new Vector3(myPos.X + (targetPos.X - myPos.X) * k, targetPos.Y, myPos.Z + (targetPos.Z - myPos.Z) * k);
+                if (enc.SteerAround(Actor, myPos, stop) is Vector3 detour)
+                {
+                    if (!brain.Mover.MoveTo(detour, Mover.MOVE_STATE_RUN))
+                        brain.Face(target);
+                    return;
+                }
+            }
             if (!brain.Mover.Chase(targetPos, Mover.MOVE_STATE_RUN, max))
                 brain.Face(target);
         }

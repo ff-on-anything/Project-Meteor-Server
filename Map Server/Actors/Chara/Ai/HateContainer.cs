@@ -179,6 +179,26 @@ namespace Meteor.Map.actors.chara.ai
             return hateList;
         }
 
+        private Dictionary<uint, uint> snapshot;
+
+        // Remembers each entry's enmity while the owner leaves the fight for a scripted move.
+        public void Snapshot()
+        {
+            snapshot = hateList.Values.ToDictionary(e => e.actor.Id, e => e.cumulativeEnmity);
+        }
+
+        // Puts each remembered entry back, so enmity gained while the owner was out of reach doesn't
+        // pick its next target.
+        public void Restore()
+        {
+            if (snapshot == null)
+                return;
+            foreach (var e in hateList.Values)
+                if (snapshot.TryGetValue(e.actor.Id, out uint was))
+                    e.cumulativeEnmity = was;
+            snapshot = null;
+        }
+
         public bool HasHateForTarget(Character target)
         {
             return target != null && hateList.ContainsKey(target);

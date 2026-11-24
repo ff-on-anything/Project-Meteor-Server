@@ -38,6 +38,7 @@ using Meteor.Map.actors.director;
 using Meteor.Map.DataObjects;
 using Meteor.Map.actors.chara.player;
 using Meteor.Map.actors.director;
+using Meteor.Map.Scripting;
 
 namespace Meteor.Map.Actors
 {
@@ -89,6 +90,43 @@ namespace Meteor.Map.Actors
         public ModifierList poolMods;
         public ModifierList genusMods;
         public ModifierList spawnMods;
+
+        // Killing it gives no EXP or EXP chain; quest kill credit still counts.
+        public bool noExp;
+
+        public class AutoAttackEntry
+        {
+            public ushort commandId;
+            public uint animation;
+            public ushort potency;
+            public int weight;
+        }
+
+        // A monster's own swings, picked by weight each swing; empty means the generic one. Retail
+        // monsters swing with their own command ids and motions (Ifrit's 23003, 23005 and 23360).
+        public readonly List<AutoAttackEntry> autoAttacks = new List<AutoAttackEntry>();
+
+        public void AddAutoAttack(int commandId, long animation, int potency, int weight)
+        {
+            autoAttacks.Add(new AutoAttackEntry { commandId = (ushort)commandId, animation = (uint)animation,
+                potency = (ushort)Math.Max(1, potency), weight = Math.Max(1, weight) });
+        }
+
+        public void ClearAutoAttacks() => autoAttacks.Clear();
+
+        public AutoAttackEntry PickAutoAttack(SeededRandom rng)
+        {
+            if (autoAttacks.Count == 0)
+                return null;
+            int roll = rng.Int(1, autoAttacks.Sum(a => a.weight)) - 1;
+            foreach (AutoAttackEntry a in autoAttacks)
+            {
+                if (roll < a.weight)
+                    return a;
+                roll -= a.weight;
+            }
+            return autoAttacks[autoAttacks.Count - 1];
+        }
 
         protected Dictionary<MobModifier, Int64> mobModifiers = new Dictionary<MobModifier, Int64>();
 
@@ -624,8 +662,9 @@ namespace Meteor.Map.Actors
                         actionContainer.AddEXPAction(new CommandResult(Id, 30108, 0));
 
                     List<Player> expMembers = BattleUtils.GetExpEligibleMembers((Player)lastAttacker, this);
-                    foreach (Player member in expMembers)
-                        BattleUtils.AddBattleBonusEXP(member, this, actionContainer, expMembers.Count);
+                    if (!noExp)
+                        foreach (Player member in expMembers)
+                            BattleUtils.AddBattleBonusEXP(member, this, actionContainer, expMembers.Count);
 
                     HashSet<Player> credited = new HashSet<Player>(expMembers) { (Player)lastAttacker };
                     foreach (Player member in credited)

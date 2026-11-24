@@ -15,10 +15,10 @@ Acronyms are words.
 ```lua
 -- no
 function AddGCSeals(player, amount) end
-local TEXT_ID = 25018
+local TEXT_ID = 25018;
 -- yes
 function addGcSeals(player, amount) end
-local TEXT_TIME_MINUTES = 25018
+local TEXT_TIME_MINUTES = 25018;
 ```
 
 ### Names the server owns
@@ -126,21 +126,21 @@ the event itself.
 ```lua
 -- no
 function onTalk(player, quest, npc)
-	local sequence = quest:GetSequence()
-	local classId = npc:GetActorClassId()
-	if sequence == SEQ_000 then
-		if classId == TATARU then
+	local sequence = quest:GetSequence();
+	local classId = npc:GetActorClassId();
+	if (sequence == SEQ_000) then
+		if (classId == TATARU) then
 			...
 		end
-	elseif sequence == SEQ_005 then
-		if classId == MINFILIA then
+	elseif (sequence == SEQ_005) then
+		if (classId == MINFILIA) then
 			...
-		elseif classId == TATARU then
+		elseif (classId == TATARU) then
 			...
 		end
 	elseif ...
 	end
-	player:EndEvent()
+	player:EndEvent();
 end
 
 -- yes
@@ -152,11 +152,11 @@ local talk = {
 		[MINFILIA] = function(player, quest) ... end,
 		[TATARU] = function(player, quest) ... end,
 	},
-}
+};
 
 function onTalk(player, quest, npc)
-	if runQuestHandler(talk, player, quest, npc) then return end
-	player:EndEvent()
+	if (runQuestHandler(talk, player, quest, npc)) then return; end
+	player:EndEvent();
 end
 ```
 
@@ -164,10 +164,10 @@ The helper, added to `Quest.lua`:
 
 ```lua
 function runQuestHandler(handlers, player, quest, npc, ...)
-	local classId = npc:GetActorClassId()
-	local byNpc = handlers[quest:GetSequence()] or {}
-	local handler = byNpc[classId] or (handlers.always and handlers.always[classId]) or byNpc.other or handlers.other
-	return handler ~= nil and handler(player, quest, npc, ...)
+	local classId = npc:GetActorClassId();
+	local byNpc = handlers[quest:GetSequence()] or {};
+	local handler = byNpc[classId] or (handlers.always and handlers.always[classId]) or byNpc.other or handlers.other;
+	return handler ~= nil and handler(player, quest, npc, ...);
 end
 ```
 
@@ -188,9 +188,9 @@ local push = {
 		[EXIT_DOOR] = leaveOffice,
 	},
 	other = function(player, quest, npc)
-		delegateChatter(player, quest, CHATTER, quest:GetSequence(), npc:GetActorClassId())
+		delegateChatter(player, quest, CHATTER, quest:GetSequence(), npc:GetActorClassId());
 	end,
-}
+};
 ```
 
 ### AI profiles
@@ -249,7 +249,7 @@ return Profile.define {
 	rules = {
 		{ tier = 1, use = Action.HeavySwing, on = "target", when = "self:tp() >= 1000" },
 	},
-}
+};
 ```
 
 ```lua
@@ -257,7 +257,7 @@ self:spawn("guards", {
 	pool = POOL_GUARD, kind = "ally", at = post,
 	profile = "Content/Profiles/HamletGuard",
 	override = { behaviors = { Guard = { point = post } } },
-})
+});
 ```
 
 ### Encounters
@@ -268,17 +268,19 @@ whole instanced area. Fights that share their rules keep them in one file named 
 are (`Content/Quest/Opening.lua`, `Content/InstanceRaid/Ifrit.lua`), with a variant per director:
 
 ```lua
-local Opening = Encounter.define("Opening")
-Opening:variant("g", { allies = { ... }, enemyPool = 2 })
+local Opening = Encounter.define("Opening");
+Opening:variant("g", { allies = { ... }, enemyPool = 2 });
 ```
 
-and each director's file is one line: `return require("Content/Quest/Opening"):as("g")`.
+and each director's file is one line: `return require("Content/Quest/Opening"):as("g");`.
 
 ### Layout
 
 - Indent with tabs, like the original Meteor scripts.
-- No semicolons at the ends of lines, and `end` rather than `end;`.
-- No parentheses around a whole `if` or `while` condition.
+- A semicolon ends every statement: `local x = 1;`, `player:EndEvent();`, `return;`.
+- No semicolon after `end`, and none after a line that opens a block (`then`, `do`, `else`, a
+  function header).
+- Parentheses around a whole `if`, `elseif` or `while` condition: `if (argc ~= 4) then`.
 - `~=` for not-equal, never `!=`.
 - No space between `require` and its parenthesis: `require("Global")`.
 - Double quotes for strings.
@@ -301,21 +303,21 @@ function onEventStarted(player, command, argc)
 end;
 
 -- yes
-require("Global")
+require("Global");
 
 function onEventStarted(player, command, argc)
-	if argc ~= 4 then
-		player:EndEvent()
-		return
+	if (argc ~= 4) then
+		player:EndEvent();
+		return;
 	end
-	if type(command) == "table" then
-		player:EndEvent()
+	if (type(command) == "table") then
+		player:EndEvent();
 	end
 end
 ```
 
-Two exceptions: a semicolon stays where the next line starts with `(`, which Lua would otherwise
-read as a call, and single quotes stay where the string holds a double quote.
+Table fields keep their commas, `end,` included. Single quotes stay where the string holds a
+double quote.
 
 ### Comments
 
@@ -332,9 +334,10 @@ Counts are from the 655 scripts on `feature/ai-redesign`.
 
 A tool rewrites these, and each pass is checked token by token, so no script behaves differently.
 
-- Semicolons removed from 11,380 lines in 517 files (commands, effects, quests, base, directors).
+- Semicolons added to about 2,150 statements in about 460 files (mostly `Ai/`, `Content/`,
+  `Battle/`); the 11,000 lines that already end in one keep it.
 - `end;` becomes `end` in 747 places (effects, commands, quests).
-- Parentheses removed from 1,419 conditions (everywhere except `Ai/` and `Battle/`).
+- Parentheses added to about 860 conditions in about 180 files (mostly `Ai/` and commands).
 - `require (` becomes `require(` on 357 lines (quests, base, directors).
 - `!=` becomes `~=` in 19 places (commands, quests, populace, effects).
 - About 540 single-quoted strings become double-quoted, mostly in `ai/runtime`.
@@ -394,13 +397,13 @@ function onEventStarted(player, command, eventType, eventName, arg1, arg2, arg3,
 
 -- after
 function onEventStarted(player, command, eventType, eventName, arg1, arg2, arg3, arg4, targetActor, arg5, arg6, arg7, arg8)
-	if player:GetState() ~= 2 then
-		player:SendGameMessage(GetWorldMaster(), 32503, 0x20)
-		player:EndEvent()
-		return
+	if (player:GetState() ~= 2) then
+		player:SendGameMessage(GetWorldMaster(), 32503, 0x20);
+		player:EndEvent();
+		return;
 	end
-	if not player.aiContainer:IsEngaged() then
-		player:Engage(targetActor)
+	if (not player.aiContainer:IsEngaged()) then
+		player:Engage(targetActor);
 ```
 
 `quests/man/man200.lua`, `onTalk` (first three sequences):
@@ -443,7 +446,7 @@ end
 
 -- after
 local function tataruIdle(player, quest)
-	callClientFunction(player, "delegateEvent", player, quest, "processEvent000_2")
+	callClientFunction(player, "delegateEvent", player, quest, "processEvent000_2");
 end
 
 local talk = {
@@ -452,31 +455,31 @@ local talk = {
 	},
 	[SEQ_005] = {
 		[MINFILIA] = function(player, quest)
-			callClientFunction(player, "delegateEvent", player, quest, "pE20", "???", 1, 1, 1, player:GetInitialTown())
-			quest:StartSequence(SEQ_010)
+			callClientFunction(player, "delegateEvent", player, quest, "pE20", "???", 1, 1, 1, player:GetInitialTown());
+			quest:StartSequence(SEQ_010);
 		end,
 		[TATARU] = tataruIdle,
 	},
 	[SEQ_010] = {
 		[MINFILIA] = function(player, quest)
-			local didJoinPoT = callClientFunction(player, "delegateEvent", player, quest, "pE25", "???", 1, 1, 1, player:GetInitialTown())
-			if didJoinPoT == 1 then
-				player:EndEvent()
-				GetWorldManager():WarpToPosition(player, -142.75, 1, -160, -1.6)
-				quest:StartSequence(SEQ_020)
-				return true
+			local didJoinPoT = callClientFunction(player, "delegateEvent", player, quest, "pE25", "???", 1, 1, 1, player:GetInitialTown());
+			if (didJoinPoT == 1) then
+				player:EndEvent();
+				GetWorldManager():WarpToPosition(player, -142.75, 1, -160, -1.6);
+				quest:StartSequence(SEQ_020);
+				return true;
 			end
 		end,
 		[TATARU] = function(player, quest)
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent020_2")
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent020_2");
 		end,
 	},
-}
+};
 
 function onTalk(player, quest, npc)
-	if runQuestHandler(talk, player, quest, npc) then return end
-	player:EndEvent()
-	quest:UpdateENPCs()
+	if (runQuestHandler(talk, player, quest, npc)) then return; end
+	player:EndEvent();
+	quest:UpdateENPCs();
 end
 ```
 
@@ -491,7 +494,7 @@ function onGain(owner, effect, actionContainer)
 end;
 
 -- after
-require("modifiers")
+require("modifiers");
 
 function onGain(owner, effect, actionContainer)
 end
@@ -517,8 +520,8 @@ player:SetMod(modifiersGlobal.MinimumHpLock, 0);
 SendTutorial(player, harvestJudge, 2)
 
 -- after
-player:SetMod(Modifier.MinimumHpLock, 0)
-sendTutorial(player, harvestJudge, 2)
+player:SetMod(Modifier.MinimumHpLock, 0);
+sendTutorial(player, harvestJudge, 2);
 ```
 
 `ai/runtime/actor.lua`:
@@ -527,14 +530,14 @@ sendTutorial(player, harvestJudge, 2)
 -- before
 if type(t) ~= 'table' or getmetatable(t) ~= nil then return t end
 -- after
-if type(t) ~= "table" or getmetatable(t) ~= nil then return t end
+if (type(t) ~= "table" or getmetatable(t) ~= nil) then return t; end
 ```
 
 
 ## How it would be applied
 
 1. `Tools/LuaApi` gets a lint rule and a fix for each layout rule, and a check that a fixed file
-   lexes to the same tokens as before (apart from the removed semicolons and parentheses).
+   lexes to the same tokens as before (apart from the semicolons and parentheses it adds or removes).
 2. One commit per layout rule across all scripts, each passing that check and the test that loads
    every script.
 3. File-only globals made `local`, from a cross-file scan of who requires whom and which names

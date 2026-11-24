@@ -1,7 +1,7 @@
 --[[
-The Grand Company story raids: the Howling Eye, the Castrum Novum transmission tower and Rivenroad.
-Each is a stand-in fight (a boss and two adds, no mechanics) won when all three are down. The
-Lesser Ifrit director shares the story half. Variant and story fields, the quest hook:
+The Grand Company story raids: the Castrum Novum transmission tower and Rivenroad. Each is a
+stand-in fight (a boss and two adds, no mechanics) won when all three are down. The Lesser Ifrit and
+Lesser Garuda directors share the story half. Variant and story fields, the quest hook:
 Data/Docs/Scripts/Content/InstanceRaid/StoryRaid.md.
 --]]
 
@@ -17,17 +17,6 @@ local FOE_PROFILE = {
 	behaviors = { Roam = false, Detect = {} },
 	senses = { proximity = { range = 30 } },
 }
-
-StoryRaid:variant("LesserGaruda", {
-	zone = 239,
-	entry = { 1269.0, 364.5, -340.0, 0.0 },
-	centre = { 1269.0, 364.5, -325.0 },
-	boss = { pool = 100277, level = 42, hp = 9000, at = { 0.0, 6.0 } },
-	adds = { { pool = 100278, level = 40, at = { -6.0, 2.0 } }, { pool = 100280, level = 40, at = { 6.0, 2.0 } } },
-	quests = 30,
-	bonus = "company",
-	exit = { zone = 143, at = { 1006.0, 299.0, -66.0, 2.4 } },
-})
 
 StoryRaid:variant("BeaconBattle", {
 	zone = 264,
@@ -89,8 +78,12 @@ function StoryRaid.begin(self)
 	local director = self.cs.Director
 	for _, player in ipairs(self.opts.participants or {}) do
 		player:AddDirector(director)
-		player:SetLoginDirector(director)
-		self:warp(wrap(player), self.entry)
+		if self.area.raid then
+			self:enterRaid(player)
+		else
+			player:SetLoginDirector(director)
+			self:warp(wrap(player), self.entry)
+		end
 	end
 end
 

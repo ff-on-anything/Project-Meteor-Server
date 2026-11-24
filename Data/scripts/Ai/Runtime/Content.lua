@@ -266,9 +266,13 @@ function ContentBase:door(name)
 end
 
 -- def: circle/cone/line/donut/poly shape, delay, damage, percent, animation, command,
--- hits ("foes", "all", "players"), source, onResolve(hits), name, linger.
+-- hits ("foes", "all", "players"), source, onFire() just before it hits, onResolve(hits), name,
+-- linger, spare(actor) true for anyone inside it passes over. A command with no damage or percent
+-- hits through the command's own battle script.
 function ContentBase:hazard(def)
 	def = copy(def)
+	local spare = def.spare
+	if spare then def.spare = function(c) return spare(wrap(c)) == true end end
 	local onResolve = def.onResolve
 	if onResolve then
 		def.onResolve = function(...)
@@ -305,6 +309,28 @@ function ContentBase:pick(n, filter)
 	local out = {}
 	for i = 1, math.min(n or 1, #list) do out[i] = list[i] end
 	return out
+end
+
+local TEXT_RAID_LOOT_ON_EXIT, TEXT_RAID_ENTERING = 52061, 52008
+local SPAWN_TYPE_RAID_ENTRY = 0x10
+local RAID_ENTRY_DELAY = 9
+
+-- Retail's instance raid entry for one player already in the director: the loot notice, then
+-- 9 s later the warp lock, "Now entering", the director kick and the zone change. The kick goes
+-- first so the client holds its loading screen until the director's startEvent.
+function ContentBase:enterRaid(player)
+	local area, director, e = self.cs.Area, self.cs.Director, self.entry
+	local contentId = self.area.contentId or 0
+	player:SetLoginDirector(director)
+	player.raidStarted, player.raidOutcome, player.raidLeaving = false, 0, false
+	player:SendGameMessage(GetWorldMaster(), TEXT_RAID_LOOT_ON_EXIT, 0x20, contentId)
+	self:after(RAID_ENTRY_DELAY, function()
+		if player.playerSession == nil or player.CurrentArea == area then return end
+		player:SendWarpLock(SPAWN_TYPE_RAID_ENTRY)
+		player:SendGameMessage(GetWorldMaster(), TEXT_RAID_ENTERING, 0x20, contentId)
+		player:KickEvent(director, "raidPlayerNoticeEvent", true)
+		GetWorldManager():DoZoneChangeContent(player, area, e[1], e[2], e[3], e[4] or 0, SPAWN_TYPE_RAID_ENTRY)
+	end)
 end
 
 function ContentBase:broadcast(textId, ...) self.cs:Broadcast(textId, ...) end
@@ -454,14 +480,14 @@ function Content.launch(name, variant, area, starter, opts, parent)
 	if created and starter then
 		starter:AddDirector(director)
 		director:StartDirector(false)
-		starter:SetLoginDirector(director)
 		if def.area.raid then
-			starter.raidStarted, starter.raidOutcome, starter.raidLeaving = false, 0, false
-			starter:KickEvent(director, "raidPlayerNoticeEvent", true)
-		end
-		local e = def.entry
-		if e then
-			GetWorldManager():DoZoneChangeContent(starter, area, e[1], e[2], e[3], e[4] or 0, 16)
+			obj:enterRaid(starter)
+		else
+			starter:SetLoginDirector(director)
+			local e = def.entry
+			if e then
+				GetWorldManager():DoZoneChangeContent(starter, area, e[1], e[2], e[3], e[4] or 0, 16)
+			end
 		end
 	end
 	if opts.start ~= false then cs:Start() end

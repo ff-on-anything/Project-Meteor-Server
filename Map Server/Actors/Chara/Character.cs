@@ -107,6 +107,13 @@ namespace Meteor.Map.Actors
         public bool isMovingToSpawn = false;
         public bool isAutoAttackEnabled = true;
 
+        // Scripted states for encounter actors. Untargetable: no command or area move picks it.
+        // Invulnerable: hits and damage over time deal 0. moveDamageScale multiplies the damage of
+        // its spells and monster moves (Battle/Actions.lua attackSpell).
+        public bool untargetable = false;
+        public bool invulnerable = false;
+        public float moveDamageScale = 1.0f;
+
         public uint modelId;
         public uint[] appearanceIds = new uint[28];
 
@@ -218,6 +225,62 @@ namespace Meteor.Map.Actors
         public SubPacket CreateSubStatePacket()
         {
             return SetActorSubStatePacket.BuildPacket(Id, currentSubState);
+        }
+
+        // The client queues a sub-state change and applies it with the actor's next action result,
+        // so these go out at once, ahead of the action they belong to.
+        private void BroadcastSubState()
+        {
+            CurrentArea?.BroadcastPacketAroundActor(this, CreateSubStatePacket());
+            updateFlags &= ~ActorUpdateFlags.SubState;
+        }
+
+        // Mode bits drive model timelines: setting bit N plays the model's init_msbN_1, clearing it
+        // init_msbN_0 (Ifrit 0x10 hidden, 0x40 raging flames; his markers' circles; a nail rising).
+        public void SetSubStateMode(int mode)
+        {
+            currentSubState.mode = (byte)mode;
+            BroadcastSubState();
+        }
+
+        // The readies chant a scripted readies shows; 0 before the move's result.
+        public void SetChant(int chant)
+        {
+            if (currentSubState.chantId == (byte)chant)
+                return;
+            currentSubState.chantId = (byte)chant;
+            BroadcastSubState();
+        }
+
+        // A result on the actor itself that deals nothing: readies, markers, vanish and appear,
+        // lines like "Ifrit is engulfed in raging flames." Command 0 with 0x7C000062 is a no-op that
+        // only makes the client apply a queued sub-state.
+        public void PlayAction(int commandId, long animation, int textId, int effect)
+        {
+            if (CurrentArea == null)
+                return;
+            DoBattleAction((ushort)commandId, (uint)animation, new CommandResult(Id, (ushort)textId, (uint)effect));
+        }
+
+        // The client's nameplate and selection switch is charaWork.property[0].
+        public void SetSelectable(bool selectable)
+        {
+            byte want = (byte)(selectable ? 1 : 0);
+            if (charaWork.property[0] == want)
+                return;
+            charaWork.property[0] = want;
+            if (CurrentArea != null)
+            {
+                var util = new ActorPropertyPacketUtil("charaWork/property", this);
+                util.AddProperty("charaWork.property[0]");
+                CurrentArea.BroadcastPacketsAroundActor(this, util.Done());
+            }
+        }
+
+        public void SetTargetable(bool targetable)
+        {
+            untargetable = !targetable;
+            SetSelectable(targetable);
         }
 
         public void SetQuestGraphic(Player player, int graphicNum)

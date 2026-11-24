@@ -273,6 +273,11 @@ namespace Meteor.Map.actors.chara.ai.utils
         {
             if (defender != null)
             {
+                if (defender.invulnerable)
+                {
+                    action.amountMitigated = action.amount;
+                    action.amount = 0;
+                }
 
                 //Bugfix, mobs that instantly died were insta disappearing due to lastAttacker == null.
                 if (defender is BattleNpc)

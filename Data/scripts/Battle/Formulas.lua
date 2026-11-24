@@ -358,6 +358,8 @@ function formulas.physicalDamage(attacker, defender, kind, potency, slot)
 		dmg = dmg * formulas.variance("physical")
 		dmg = math.max(dmg - formulas.levelGapDefense(attacker, defender), dmg * formulas.GAP_DEF_MIN_SHARE)
 	end
+	-- PhysicalResistance: % less physical damage, as MagicResistance is for spells.
+	dmg = dmg * (1 - clamp(mod(defender, M.PhysicalResistance), 0, 100) / 100)
 	dmg = dmg * (1 - mod(defender, M.DamageTakenDown) / 100)
 	return math.max(1, math.floor(dmg))
 end

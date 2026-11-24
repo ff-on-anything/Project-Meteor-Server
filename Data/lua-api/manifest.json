@@ -4138,6 +4138,10 @@
           "static": true
         },
         {
+          "name": "autoAttacks",
+          "type": "AutoAttackEntry[]"
+        },
+        {
           "name": "detectionType",
           "type": "DetectionType",
           "writable": true
@@ -4183,6 +4187,11 @@
           "writable": true
         },
         {
+          "name": "noExp",
+          "type": "boolean",
+          "writable": true
+        },
+        {
           "name": "poolId",
           "type": "number",
           "writable": true
@@ -4207,6 +4216,28 @@
         }
       ],
       "methods": [
+        {
+          "name": "AddAutoAttack",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "commandId",
+              "type": "number"
+            },
+            {
+              "name": "animation",
+              "type": "number"
+            },
+            {
+              "name": "potency",
+              "type": "number"
+            },
+            {
+              "name": "weight",
+              "type": "number"
+            }
+          ]
+        },
         {
           "name": "AttachBrain",
           "returns": "nil",
@@ -4251,6 +4282,11 @@
               "optional": true
             }
           ]
+        },
+        {
+          "name": "ClearAutoAttacks",
+          "returns": "nil",
+          "params": []
         },
         {
           "name": "ClearEnmityIndicator",
@@ -4505,6 +4541,16 @@
           "params": []
         },
         {
+          "name": "PickAutoAttack",
+          "returns": "AutoAttackEntry",
+          "params": [
+            {
+              "name": "rng",
+              "type": "SeededRandom"
+            }
+          ]
+        },
+        {
           "name": "PostUpdate",
           "returns": "nil",
           "params": [
@@ -4619,6 +4665,33 @@
           ]
         }
       ]
+    },
+    {
+      "name": "AutoAttackEntry",
+      "fullName": "Meteor.Map.Actors.BattleNpc.AutoAttackEntry",
+      "members": [
+        {
+          "name": "animation",
+          "type": "number",
+          "writable": true
+        },
+        {
+          "name": "commandId",
+          "type": "number",
+          "writable": true
+        },
+        {
+          "name": "potency",
+          "type": "number",
+          "writable": true
+        },
+        {
+          "name": "weight",
+          "type": "number",
+          "writable": true
+        }
+      ],
+      "methods": []
     },
     {
       "name": "AetheryteWork",
@@ -5661,6 +5734,11 @@
           "type": "any"
         },
         {
+          "name": "invulnerable",
+          "type": "boolean",
+          "writable": true
+        },
+        {
           "name": "isAutoAttackEnabled",
           "type": "boolean",
           "writable": true
@@ -5687,6 +5765,11 @@
         },
         {
           "name": "modelId",
+          "type": "number",
+          "writable": true
+        },
+        {
+          "name": "moveDamageScale",
           "type": "number",
           "writable": true
         },
@@ -5738,6 +5821,11 @@
         {
           "name": "tags",
           "type": "string[]"
+        },
+        {
+          "name": "untargetable",
+          "type": "boolean",
+          "writable": true
         },
         {
           "name": "work",
@@ -7005,6 +7093,28 @@
           ]
         },
         {
+          "name": "PlayAction",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "commandId",
+              "type": "number"
+            },
+            {
+              "name": "animation",
+              "type": "number"
+            },
+            {
+              "name": "textId",
+              "type": "number"
+            },
+            {
+              "name": "effect",
+              "type": "number"
+            }
+          ]
+        },
+        {
           "name": "PlayAnimation",
           "returns": "nil",
           "params": [
@@ -7188,6 +7298,16 @@
           ]
         },
         {
+          "name": "SetChant",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "chant",
+              "type": "number"
+            }
+          ]
+        },
+        {
           "name": "SetCurrentContentGroup",
           "returns": "nil",
           "params": [
@@ -7281,6 +7401,16 @@
           ]
         },
         {
+          "name": "SetSelectable",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "selectable",
+              "type": "boolean"
+            }
+          ]
+        },
+        {
           "name": "SetSize",
           "returns": "nil",
           "params": [
@@ -7319,6 +7449,26 @@
             {
               "name": "value",
               "type": "number"
+            }
+          ]
+        },
+        {
+          "name": "SetSubStateMode",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "mode",
+              "type": "number"
+            }
+          ]
+        },
+        {
+          "name": "SetTargetable",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "targetable",
+              "type": "boolean"
             }
           ]
         },
@@ -11296,6 +11446,16 @@
           ]
         },
         {
+          "name": "SendWarpLock",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "spawnType",
+              "type": "number"
+            }
+          ]
+        },
+        {
           "name": "SendZoneInPackets",
           "returns": "nil",
           "params": [
@@ -13297,6 +13457,10 @@
           "type": "number"
         },
         {
+          "name": "HasBlockers",
+          "type": "boolean"
+        },
+        {
           "name": "IsOver",
           "type": "boolean"
         },
@@ -13348,6 +13512,28 @@
         }
       ],
       "methods": [
+        {
+          "name": "AddBlocker",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
+            },
+            {
+              "name": "x",
+              "type": "number"
+            },
+            {
+              "name": "z",
+              "type": "number"
+            },
+            {
+              "name": "radius",
+              "type": "number"
+            }
+          ]
+        },
         {
           "name": "AddChild",
           "returns": "Encounter",
@@ -13500,6 +13686,16 @@
               "name": "args",
               "type": "any[]",
               "params": true
+            }
+          ]
+        },
+        {
+          "name": "ClearBlocker",
+          "returns": "nil",
+          "params": [
+            {
+              "name": "name",
+              "type": "string"
             }
           ]
         },
@@ -13970,9 +14166,61 @@
           ]
         },
         {
+          "name": "SpawnMapObject",
+          "returns": "Npc",
+          "params": [
+            {
+              "name": "classId",
+              "type": "number"
+            },
+            {
+              "name": "uniqueId",
+              "type": "string"
+            },
+            {
+              "name": "x",
+              "type": "number"
+            },
+            {
+              "name": "y",
+              "type": "number"
+            },
+            {
+              "name": "z",
+              "type": "number"
+            },
+            {
+              "name": "layoutId",
+              "type": "number"
+            },
+            {
+              "name": "instanceId",
+              "type": "number"
+            }
+          ]
+        },
+        {
           "name": "Start",
           "returns": "nil",
           "params": []
+        },
+        {
+          "name": "SteerAround",
+          "returns": "any",
+          "params": [
+            {
+              "name": "mover",
+              "type": "Character"
+            },
+            {
+              "name": "from",
+              "type": "any"
+            },
+            {
+              "name": "dest",
+              "type": "any"
+            }
+          ]
         },
         {
           "name": "Tick",
@@ -14067,6 +14315,11 @@
           "writable": true
         },
         {
+          "name": "OnFire",
+          "type": "ScriptCallback",
+          "writable": true
+        },
+        {
           "name": "OnResolve",
           "type": "ScriptCallback",
           "writable": true
@@ -14084,6 +14337,11 @@
         {
           "name": "Source",
           "type": "Character",
+          "writable": true
+        },
+        {
+          "name": "Spare",
+          "type": "ScriptCallback",
           "writable": true
         },
         {
@@ -24029,6 +24287,11 @@
           ]
         },
         {
+          "name": "Restore",
+          "returns": "nil",
+          "params": []
+        },
+        {
           "name": "SetMode",
           "returns": "nil",
           "params": [
@@ -24055,6 +24318,11 @@
               "type": "any"
             }
           ]
+        },
+        {
+          "name": "Snapshot",
+          "returns": "nil",
+          "params": []
         },
         {
           "name": "UpdateHate",
@@ -40887,6 +41155,48 @@
           "params": [
             {
               "name": "sourceActorId",
+              "type": "number"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "SetPlayerTimerPacket",
+      "fullName": "Meteor.Map.packets.send.player.SetPlayerTimerPacket",
+      "members": [
+        {
+          "name": "CODE_WARP_LOCK",
+          "type": "number",
+          "static": true
+        },
+        {
+          "name": "OPCODE",
+          "type": "number",
+          "static": true
+        },
+        {
+          "name": "PACKET_SIZE",
+          "type": "number",
+          "static": true
+        }
+      ],
+      "methods": [
+        {
+          "name": "BuildPacket",
+          "static": true,
+          "returns": "any",
+          "params": [
+            {
+              "name": "playerActorID",
+              "type": "number"
+            },
+            {
+              "name": "code",
+              "type": "number"
+            },
+            {
+              "name": "arg",
               "type": "number"
             }
           ]

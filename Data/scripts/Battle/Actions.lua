@@ -131,6 +131,16 @@ function actions.skillCritBonus(skill)
 	return 0.16 * r
 end
 
+-- Knockback on a landed hit: effectId bits 9-14 make the client throw the target away from (or
+-- toward) the performer. The rest of the result stays.
+actions.KNOCKBACK = { lv1 = 0x1600, lv2 = 0x1800, lv3 = 0x1A00, lv4 = 0x1C00, lv5 = 0x1E00, drawIn = 0x2800 }
+local KNOCKBACK_IMMUNE = 130
+
+function actions.setKnockback(action, target, code)
+	if code == nil or action.amount <= 0 or target:GetMod(KNOCKBACK_IMMUNE) > 0 then return end
+	action.effectId = bit.bor(bit.band(action.effectId, bit.bnot(0x7E00)), code) % 0x100000000
+end
+
 function actions.basePotencyScale(skill)
 	local bp = skill.basePotency
 	if bp == nil or bp <= 0 then return 1.0 end
@@ -204,7 +214,7 @@ end
 function actions.attackSpell(caster, target, skill, action, container, params)
 	params = params or {}
 	local combo = actions.comboed(skill)
-	local magnitude = (params.magnitude or 1000) * actions.basePotencyScale(skill)
+	local magnitude = (params.magnitude or 1000) * actions.basePotencyScale(skill) * (caster.moveDamageScale or 1)
 	if combo and params.comboPotency then magnitude = magnitude * params.comboPotency end
 	if params.scale then magnitude = magnitude * params.scale(caster, target, skill, combo) end
 	local dmg = F.spellDamage(caster, target, magnitude, params.stats, params.statsOnly)

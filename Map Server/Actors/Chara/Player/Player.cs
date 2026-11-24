@@ -3819,6 +3819,13 @@ namespace Meteor.Map.Actors
             return jobId;
         }
 
+        // Retail sends this before the warp-begin of every zone change it starts (an instance raid's
+        // entry: 0x10), ahead of the director kick.
+        public void SendWarpLock(int spawnType)
+        {
+            QueuePacket(SetPlayerTimerPacket.BuildPacket(Id, SetPlayerTimerPacket.CODE_WARP_LOCK, spawnType));
+        }
+
         // A job-only item (a relic weapon): the class can't use it, the class's job can.
         public bool IsJobOnlyItem(InventoryItem item, byte classId)
         {

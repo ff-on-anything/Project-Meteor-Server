@@ -94,7 +94,7 @@ namespace Meteor.Map.actors.chara.ai
             short regainTick = (short) owner.GetMod(Modifier.Regain);
 
             //DoTs tick before regen and the full dot damage is displayed, even if some or all of it is nullified by regen. Only effects like stoneskin actually alter the number shown
-            if (dotTick > 0)
+            if (dotTick > 0 && !owner.invulnerable)
             {
                 //Unsure why 10105 is the textId used
                 //Also unsure why magicshield is used

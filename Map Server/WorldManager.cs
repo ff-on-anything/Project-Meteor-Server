@@ -1376,14 +1376,15 @@ Program.Log.Info("Loaded {0} BNPC(s); {1} spawn(s) had no navmesh ground near.",
                 oldArea.RemoveActorFromZone(player);
             }
 
-            contentArea.AddActorToZone(player);
-
-            //Update player actor's properties
-            player.CurrentArea = contentArea;
+            //Position first so AddActorToZone files the player in the destination grid cell.
             player.positionX = spawnX;
             player.positionY = spawnY;
             player.positionZ = spawnZ;
             player.rotation = spawnRotation;
+            contentArea.AddActorToZone(player);
+
+            //Update player actor's properties
+            player.CurrentArea = contentArea;
 
             //Send "You have entered an instance" if it's a Private Area
             player.SendGameMessage(GetActor(), 34108, 0x20);

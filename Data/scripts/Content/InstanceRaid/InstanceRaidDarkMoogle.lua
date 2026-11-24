@@ -13,6 +13,7 @@ Moogle.area = {
 	name = "instanceRaidDarkMoogle",
 	director = "InstanceRaid/InstanceRaidDarkMoogle",
 	raid = true,
+	contentId = 5,
 	music = 97,
 }
 
@@ -109,10 +110,7 @@ function Moogle:onStart()
 	for _, p in ipairs(self.opts.participants or {}) do
 		local player = p.cs or p
 		player:AddDirector(director)
-		player:SetLoginDirector(director)
-		player.raidStarted, player.raidOutcome, player.raidLeaving = false, 0, false
-		player:KickEvent(director, "raidPlayerNoticeEvent", true)
-		self:warp(wrap(player), self.entry)
+		self:enterRaid(player)
 	end
 	-- The squad waits until everyone has been through the raid event (the director sets
 	-- player.raidStarted when startEvent returns).
