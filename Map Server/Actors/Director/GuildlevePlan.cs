@@ -27,8 +27,8 @@ using System.Linq;
 
 namespace Meteor.Map.actors.director
 {
-    // One battle leve's plan: what spawns, in which groups, and which kills count. Built by
-    // Tools/seed/build_leve_seed.py and stored as JSON in server_guildleve_scripts. Pool ids are
+    // One battle leve's plan: what spawns, in which groups, and which kills count. Built
+    // offline and stored as JSON in server_guildleve_scripts. Pool ids are
     // server_battlenpc_pools ids (leve classes use poolId = actorClassId).
     class GuildlevePlan
     {

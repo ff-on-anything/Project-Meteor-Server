@@ -24,7 +24,7 @@ namespace Meteor.Map.Actors
         public byte quality;
     }
 
-    // A monster's loot table (Tools/seed/build_drop_seed.py), rolled once per eligible player per kill.
+    // A monster's loot table, rolled once per eligible player per kill.
     class DropList
     {
         public const int MAX_ITEMS_PER_KILL = 10;

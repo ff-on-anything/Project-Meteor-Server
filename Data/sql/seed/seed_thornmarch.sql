@@ -3,7 +3,7 @@
 -- Apply after seed_mobskill_01_commands.sql and seed_mobskill_02_statuses.sql (they rewrite 23001-23999),
 -- then restart the Map Server.
 
--- ---- class paths: the 1.23b MoogleDark classes (tools/seed/data/client_monster_classes.txt) ---------------
+-- ---- class paths: the 1.23b MoogleDark classes ---------------
 UPDATE gamedata_actor_class SET classPath = CASE id
         WHEN 2210401 THEN '/Chara/Npc/Monster/Moogle/MoogleDarkTanker'    -- Whiskerwall Kupdi Koop
         WHEN 2210402 THEN '/Chara/Npc/Monster/Moogle/MoogleDarkAttacker'  -- Ruffletuft Kupta Kapa

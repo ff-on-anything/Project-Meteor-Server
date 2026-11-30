@@ -8,7 +8,7 @@
 -- Area.SpawnDutyBattleNpc. Levels come from the duty script.
 --
 -- Actor class -> name: client actorclass col 5 = displayName. Client class paths are real
--- 1.23b classes (tools/seed/data/client_monster_classes.txt); which id binds to which path is
+-- 1.23b classes; which id binds to which path is
 -- inferred from the names (FighterAllyMarauderEmerick for Emerick etc.) except where marked
 -- 1.23b has no FighterMarauderEmerick / FighterMarauderMelod: the duelists use the Ally classes.
 
