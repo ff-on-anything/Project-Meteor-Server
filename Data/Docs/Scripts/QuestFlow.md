@@ -4,8 +4,8 @@ Script: [`Data/scripts/QuestFlow.lua`](../../scripts/QuestFlow.lua)
 
 A quest script keeps Meteor's callback shape (onStart, onStateChange, onTalk, onPush, onEmote,
 onNotice, onNpcLS, getJournalInformation, getJournalMapMarkerList) and uses these helpers for the
-parts every quest repeats. Ported examples: `Quest/Man/Man0u0.lua`, `Man0u1.lua`, `Man1u0.lua`,
-`Man2u0.lua`. The test QuestPhaseTableTests checks every script that requires this file.
+parts every quest repeats. Ported examples: `Quest/Man/Man1u0.lua`, `Man2u0.lua`,
+`Man206.lua`. The test QuestPhaseTableTests checks every script that requires this file.
 
 ## Phase tables
 
