@@ -768,7 +768,7 @@ function Ifrit:spawnNails()
 			nail.cs:SetMod(MOD_DEFENSE, 0)
 			self.nails[nail.id] = nail
 			self.nailTotal = self.nailTotal + 1
-			log("info", string.format("Ifrit: nail slot %d spawned id %08X at (%.1f, %.1f, %.1f)", slot, nail.id,
+			log("info", string.format("Ifrit: nail slot %d spawned id %08X at (%.1f, %.1f, %.1f)", slot, nail.cs.Id,
 				nail.cs.positionX, nail.cs.positionY, nail.cs.positionZ))
 		else
 			log("warn", "Ifrit: nail slot " .. slot .. " failed to spawn")
