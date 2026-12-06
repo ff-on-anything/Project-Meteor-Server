@@ -49,9 +49,11 @@ namespace Meteor.Map
         private static ZoneConnection WorldConnection = new ZoneConnection();
         private static WorldManager WorldManager;
         private static Dictionary<uint, ItemData> GamedataItems;
+        private static Dictionary<uint, List<QuestRewardSlot>> GamedataQuestRewards;
         private static Dictionary<int, sbyte[]> GamedataItemCompatibility;
         private static Dictionary<int, MateriaData> GamedataMateria;
         private static Dictionary<uint, GuildleveData> GamedataGuildleves;
+        private static Dictionary<uint, PassiveGuildleveData> GamedataPassiveGL;
         private static RecipeResolver GamedataRecipeResolver;
         private static Dictionary<uint, QuestGameData> GamedataQuests;
         private static StaticActors StaticActors;
@@ -70,10 +72,14 @@ namespace Meteor.Map
             Program.Log.Info("Loading gamedata...");
             GamedataItems = Database.GetItemGamedata();
             Program.Log.Info("Loaded {0} items.", GamedataItems.Count);
+            GamedataQuestRewards = Database.GetQuestRewardGamedata();
+            Program.Log.Info("Loaded rewards for {0} quests.", GamedataQuestRewards.Count);
             GamedataItemCompatibility = Database.GetItemCompatibilityGamedata();
             Program.Log.Info("Loaded {0} item compatibility keys.", GamedataItemCompatibility.Count);
             GamedataMateria = Database.GetMateriaGamedata();
             Program.Log.Info("Loaded {0} materia types.", GamedataMateria.Count);
+            ModelSize.Load(Database.GetModelSizeGamedata());
+            Program.Log.Info("Loaded {0} model sizes.", ModelSize.Count);
             GamedataGuildleves = Database.GetGuildleveGamedata();
             Program.Log.Info("Loaded {0} guildleves.", GamedataGuildleves.Count);
             GamedataQuests = Database.GetQuestGamedata();
@@ -88,6 +94,10 @@ namespace Meteor.Map
                     scripted++;
             }
             Program.Log.Info("Loaded {0} quests ({1} with scripts).", GamedataQuests.Count, scripted);
+            GamedataPassiveGL = Database.GetPassiveGuildleveGamedata();
+            Program.Log.Info("Loaded {0} local guildleves.", GamedataPassiveGL.Count);
+            GuildleveOffers.Load();
+            Program.Log.Info("Loaded {0} guildleve packs.", GuildleveOffers.GetPackCount());
             GamedataRecipeResolver = RecipeResolver.Init();
             Program.Log.Info("Loaded {0} crafting recipes.", GamedataRecipeResolver.GetNumRecipes());
 
@@ -97,8 +107,10 @@ namespace Meteor.Map
             WorldManager.LoadSeamlessBoundryList();
             WorldManager.LoadActorClasses();
             WorldManager.LoadENPCs();
+            WorldManager.LoadSeamlessTerritories();
             WorldManager.LoadBattleNpcs();
             WorldManager.LoadStatusEffects();
+            WorldManager.LoadBattleNpcDropLists();
             WorldManager.LoadBattleCommands();
             WorldManager.LoadBattleTraits();
             WorldManager.SpawnAllActors();
@@ -190,6 +202,45 @@ namespace Meteor.Map
             return SessionList;
         }
 
+        // Saves every online player: their whole state when the server stops, or only where they stand
+        // for the periodic save, so a crash or a forced kill loses at most a few minutes of movement.
+        public void SaveAllPlayers(bool positionsOnly)
+        {
+            List<Session> sessions = null;
+            for (int attempt = 0; sessions == null && attempt < 5; attempt++)
+            {
+                try { sessions = SessionList.Values.ToList(); }
+                catch (InvalidOperationException) { }
+            }
+            if (sessions == null)
+                return;
+
+            int saved = 0;
+            foreach (Session session in sessions)
+            {
+                Player player = session.GetActor();
+                if (player == null || player.CurrentArea == null)
+                    continue;
+                try
+                {
+                    if (positionsOnly)
+                        Database.SavePlayerPosition(player);
+                    else
+                    {
+                        Database.SetRestInnLogoutTime(player, player.CurrentArea.isInn ? Utils.UnixTimeStampUTC() : 0);
+                        player.SaveState();
+                    }
+                    saved++;
+                }
+                catch (Exception e)
+                {
+                    Program.Log.Error("Saving {0} failed: {1}", player.DisplayName, e.Message);
+                }
+            }
+            if (!positionsOnly)
+                Program.Log.Info("Saved {0} player(s).", saved);
+        }
+
         #endregion
 
         #region Socket Handling
@@ -236,18 +287,16 @@ namespace Meteor.Map
         {
             ZoneConnection conn = (ZoneConnection)result.AsyncState;
 
-            //Check if disconnected
-            if ((conn.socket.Poll(1, SelectMode.SelectRead) && conn.socket.Available == 0))
-            {
-                WorldConnection = null;
-                Program.Log.Info("Disconnected from world server!");
-            }
-
             try
             {
-                int bytesRead = conn.socket.EndReceive(result);
-
-                bytesRead += conn.lastPartialSize;
+                int read = conn.socket.EndReceive(result);
+                // A closed connection reads 0 bytes; receiving again would complete at once, forever.
+                if (read == 0)
+                {
+                    OnWorldDisconnected();
+                    return;
+                }
+                int bytesRead = read + conn.lastPartialSize;
 
                 if (bytesRead >= 0)
                 {
@@ -282,19 +331,27 @@ namespace Meteor.Map
                         conn.socket.BeginReceive(conn.buffer, 0, conn.buffer.Length, SocketFlags.None, new AsyncCallback(ReceiveCallback), conn);
                 }
                 else
-                {
-                    WorldConnection = null;
-                    Program.Log.Info("Disconnected from world server!");
-                }
+                    OnWorldDisconnected();
             }
             catch (SocketException)
             {
-                if (conn.socket != null)
-                {
-                    WorldConnection = null;
-                    Program.Log.Info("Disconnected from world server!");
-                }
+                OnWorldDisconnected();
             }
+            catch (ObjectDisposedException)
+            {
+                OnWorldDisconnected();
+            }
+        }
+
+        // Every client's session goes through the world server, so losing it ends them all: save
+        // everyone while their state is still here.
+        private void OnWorldDisconnected()
+        {
+            if (WorldConnection == null)
+                return;
+            WorldConnection = null;
+            Program.Log.Info("Disconnected from world server!");
+            SaveAllPlayers(false);
         }
 
         #endregion
@@ -349,6 +406,13 @@ namespace Meteor.Map
             return StaticActors.FindStaticActor(name);
         }
 
+        public static List<QuestRewardSlot> GetQuestRewards(uint questId)
+        {
+            if (GamedataQuestRewards != null && GamedataQuestRewards.TryGetValue(questId, out List<QuestRewardSlot> slots))
+                return slots;
+            return new List<QuestRewardSlot>();
+        }
+
         public static ItemData GetItemGamedata(uint id)
         {
             if (GamedataItems.ContainsKey(id))
@@ -380,6 +444,24 @@ namespace Meteor.Map
                 return null;
         }
 
+        public static IEnumerable<GuildleveData> GetAllGuildleveGamedata()
+        {
+            return GamedataGuildleves.Values;
+        }
+
+        public static IEnumerable<PassiveGuildleveData> GetAllPassiveGLGamedata()
+        {
+            return GamedataPassiveGL.Values;
+        }
+
+        public static PassiveGuildleveData GetPassiveGLGamedata(uint id)
+        {
+            if (GamedataPassiveGL.ContainsKey(id))
+                return GamedataPassiveGL[id];
+            else
+                return null;
+        }
+
         public static QuestGameData GetQuestGamedata(uint id)
         {
             if (GamedataQuests.ContainsKey(id))
@@ -388,6 +470,11 @@ namespace Meteor.Map
                 return null;
         }
 
+
+        public static IEnumerable<QuestGameData> GetAllQuestGamedata()
+        {
+            return GamedataQuests.Values;
+        }
 
         public static QuestGameData[] GetQuestGamedataByMaxLvl(int lvl, bool all = false)
         {

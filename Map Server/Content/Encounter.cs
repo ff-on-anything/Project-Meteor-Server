@@ -402,7 +402,7 @@ namespace Meteor.Map.Content
         private static void Warp(Character c, Vector3 dest)
         {
             if (c is Player pl)
-                pl.SetPos(dest.X, dest.Y, dest.Z, pl.rotation, true);
+                pl.SetPos(dest.X, dest.Y, dest.Z, pl.rotation, true, pl);
             else
                 c.aiContainer?.mover?.Teleport(dest, c.rotation);
         }
@@ -581,8 +581,8 @@ namespace Meteor.Map.Content
         #region Roster
 
         // Tests replace this to spawn without the database.
-        public static Func<uint, Area, float, float, float, float, int, string, BattleNpc> SpawnFactory =
-            (pool, area, x, y, z, rot, level, kind) => Server.GetWorldManager().CreateBattleNpcFromPool(pool, area, x, y, z, rot, level, kind);
+        public static Func<uint, Area, float, float, float, float, int, string, SpawnLook, BattleNpc> SpawnFactory =
+            (pool, area, x, y, z, rot, level, kind, look) => Server.GetWorldManager().CreateBattleNpcFromPool(pool, area, x, y, z, rot, level, kind, look);
 
         public BattleNpc SpawnActor(LuaTable specTable)
         {
@@ -596,8 +596,11 @@ namespace Meteor.Map.Content
                 return null;
             var at = spec.Point("at") ?? Anchor ?? new Vector3(0, 0, 0);
             float rot = spec.Float("rot", spec.Table("at")?.Float("rot", spec.Table("at")?.Number(3) ?? 0) ?? 0);
-            string kind = spec.String("kind", "battlenpc");
-            var npc = SpawnFactory((uint)spec.Int("pool"), Area, at.X, at.Y, at.Z, rot, spec.Int("level", 1), kind);
+            string kind = spec.String("kind", "BattleNpc");
+            SpawnLook look = null;
+            if (spec.Has("classId") || spec.Has("classPath") || spec.Has("name"))
+                look = new SpawnLook { ClassId = (uint)spec.Int("classId", 0), ClassPath = spec.String("classPath"), Name = spec.String("name") };
+            var npc = SpawnFactory((uint)spec.Int("pool"), Area, at.X, at.Y, at.Z, rot, spec.Int("level", 1), kind, look);
             if (npc == null)
                 return null;
             npc.content = this;
@@ -707,6 +710,9 @@ namespace Meteor.Map.Content
         }
 
         // Shows the group's actors in participants' party lists (story allies).
+        // The client's nameplate and selection switch is charaWork.property[0].
+        public void SetTargetable(Character chara, bool targetable) => chara?.SetSelectable(targetable);
+
         public void SetPartyAllies(string group)
         {
             partyAllyGroup = group;
@@ -800,6 +806,83 @@ namespace Meteor.Map.Content
 
         public bool IsDoorOpen(string name) => regions.TryGetValue(name, out var r) && !r.Blocks;
 
+        // Solid circles (pillars) the encounter's chasers steer round where the navmesh doesn't know them.
+        private readonly Dictionary<string, (float x, float z, float radius)> blockers = new Dictionary<string, (float, float, float)>();
+        private const float BLOCKER_GAP = 0.5f;
+
+        public void AddBlocker(string name, float x, float z, float radius) => blockers[name] = (x, z, radius);
+
+        public void ClearBlocker(string name) => blockers.Remove(name);
+
+        public bool HasBlockers => blockers.Count > 0;
+
+        // The next point on the way from `from` to `dest` clear of the blockers: a goal inside one slides
+        // out to its edge, and a line through one bends round its near side. Null when the way is clear.
+        public Vector3 SteerAround(Character mover, Vector3 from, Vector3 dest)
+        {
+            if (blockers.Count == 0 || from == null || dest == null)
+                return null;
+            float body = mover.GetBodyRadius() + BLOCKER_GAP;
+            bool moved = false;
+            foreach (var b in blockers.Values)
+            {
+                float r = b.radius + body;
+                float dx = dest.X - b.x, dz = dest.Z - b.z;
+                float d = (float)Math.Sqrt(dx * dx + dz * dz);
+                if (d >= r)
+                    continue;
+                if (d < 0.01f)
+                {
+                    dx = from.X - b.x;
+                    dz = from.Z - b.z;
+                    d = Math.Max(0.01f, (float)Math.Sqrt(dx * dx + dz * dz));
+                }
+                dest = new Vector3(b.x + dx / d * r, dest.Y, b.z + dz / d * r);
+                moved = true;
+            }
+
+            float sx = dest.X - from.X, sz = dest.Z - from.Z;
+            float len2 = sx * sx + sz * sz;
+            if (len2 < 0.0001f)
+                return moved ? dest : null;
+            (float x, float z, float radius)? hit = null;
+            float hitT = float.MaxValue;
+            foreach (var b in blockers.Values)
+            {
+                float r = b.radius + body;
+                if (Meteor.Common.Utils.XZDistance(from.X, from.Z, b.x, b.z) < r)
+                    continue;
+                float t = ((b.x - from.X) * sx + (b.z - from.Z) * sz) / len2;
+                if (t <= 0 || t >= 1)
+                    continue;
+                if (Meteor.Common.Utils.XZDistance(from.X + sx * t, from.Z + sz * t, b.x, b.z) < r && t < hitT)
+                {
+                    hit = b;
+                    hitT = t;
+                }
+            }
+            if (hit == null)
+                return moved ? dest : null;
+            var h = hit.Value;
+            float px = from.X + sx * hitT - h.x, pz = from.Z + sz * hitT - h.z;
+            float pd = (float)Math.Sqrt(px * px + pz * pz);
+            if (pd < 0.01f)
+            {
+                px = -sz;
+                pz = sx;
+                pd = (float)Math.Sqrt(len2);
+            }
+            float rr = h.radius + body + BLOCKER_GAP;
+            return new Vector3(h.x + px / pd * rr, dest.Y, h.z + pz / pd * rr);
+        }
+
+        // A map object bound to a piece of the zone layout (0x00D8): it runs its class's timeline on
+        // that piece for every client that loads it. Goes with the area.
+        public Npc SpawnMapObject(uint classId, string uniqueId, float x, float y, float z, uint layoutId, uint instanceId)
+        {
+            return Area?.SpawnActor(classId, uniqueId, x, y, z, layoutId, instanceId);
+        }
+
         public int AddHazard(LuaTable spec, Character source)
         {
             var h = Hazard.From(ScriptParams.From(spec), source);
@@ -885,5 +968,13 @@ namespace Meteor.Map.Content
                 tasks = ScriptId != 0 ? ScriptRuntime.Instance.Call("rt_content_describe", ScriptId)?.FirstOrDefault() : null,
             };
         }
+    }
+
+    // Spawns that look like something other than their pool: a story character's own class or name.
+    class SpawnLook
+    {
+        public uint ClassId;
+        public string ClassPath;
+        public string Name;
     }
 }

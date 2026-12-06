@@ -24,6 +24,7 @@ using Meteor.Common;
 using Meteor.Map.actors.area;
 using Meteor.Map.actors.group;
 using Meteor.Map.Actors;
+using Meteor.Map.Content;
 using Meteor.Map.lua;
 using Meteor.Map.packets.send.actor;
 using System;
@@ -54,14 +55,25 @@ namespace Meteor.Map.actors.director
 
             LoadLuaScript();
 
-            if (hasContentGroup)
+            // A leve runs in the client's GuildleveGroup (30001), as on retail; the full map only
+            // draws a leve's markers through it.
+            if (hasContentGroup && this is GuildleveDirector)
+                contentGroup = Server.GetWorldManager().CreateGLContentGroup(this, GetMembers());
+            else if (hasContentGroup)
                 contentGroup = Server.GetWorldManager().CreateContentGroup(this, GetMembers());
 
             eventConditions = new EventList();
             eventConditions.noticeEventConditions = new List<EventList.NoticeEventCondition>();
             eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("noticeEvent",  0xE,0x0));
             eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("noticeRequest", 0x0, 0x1));
-            eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("reqForChild", 0x0, 0x1));            
+            eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("reqForChild", 0x0, 0x1));
+            // The client's InstanceRaidBaseClass runs entry and outcome through raidPlayerNoticeEvent;
+            // kicking it on a director without these conditions crashes the client.
+            if (directorPath != null && directorPath.StartsWith("InstanceRaid/"))
+            {
+                eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("raidNoticeEvent", 0x0, 0x1));
+                eventConditions.noticeEventConditions.Add(new EventList.NoticeEventCondition("raidPlayerNoticeEvent", 0xE, 0x0));
+            }
         }       
 
         public override SubPacket CreateScriptBindPacket()
@@ -139,14 +151,15 @@ namespace Meteor.Map.actors.director
 
             if (isCreated && spawnImmediate)
             {
-                if (contentGroup != null)
-                    contentGroup.Start();
-
+                // The director first, then its group, as retail orders them.
                 foreach (Player p in GetPlayerMembers())
                 {
                     p.QueuePackets(GetSpawnPackets());
                     p.QueuePackets(GetInitPackets());
                 }
+
+                if (contentGroup != null)
+                    contentGroup.Start();
             }
 
             if (this is GuildleveDirector)
@@ -221,6 +234,12 @@ namespace Meteor.Map.actors.director
         public List<Actor> GetNpcMembers()
         {
             return members.FindAll(s => s is Npc);
+        }
+
+        // The content running under this director that has not ended yet, if any.
+        public Encounter GetEncounter()
+        {
+            return ContentManager.Encounters.FirstOrDefault(e => e.Director == this && !e.IsOver);
         }
 
         public bool IsCreated()

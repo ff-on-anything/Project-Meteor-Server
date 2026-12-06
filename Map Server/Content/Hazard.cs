@@ -24,13 +24,16 @@ using System.Collections.Generic;
 using Meteor.Common;
 using Meteor.Map.Actors;
 using Meteor.Map.AI;
+using Meteor.Map.actors.chara.ai;
 using Meteor.Map.packets.send.actor.battle;
 using Meteor.Map.Scripting;
 
 namespace Meteor.Map.Content
 {
     // A telegraphed area that goes off at a set time. Allies step out of it (Avoid); when it goes
-    // off it hits whoever is inside and raises HazardResolved.
+    // off it hits whoever is inside and raises HazardResolved. With a command and no damage or
+    // percent, each hit goes through the command's own battle script, as a monster move would.
+    // Spare, tested on each actor inside as it goes off, passes over those it returns true for.
     class Hazard
     {
         private static int nextId;
@@ -47,6 +50,8 @@ namespace Meteor.Map.Content
         public ushort Command;
         public string Hits = "foes";         // foes | all | players
         public ScriptCallback OnResolve;
+        public ScriptCallback OnFire;
+        public ScriptCallback Spare;
         public bool Resolved;
 
         public static Hazard From(ScriptParams p, Character defaultSource)
@@ -63,6 +68,8 @@ namespace Meteor.Map.Content
                 Command = (ushort)p.Int("command"),
                 Hits = p.String("hits", "foes"),
                 OnResolve = p.Callback("onResolve"),
+                OnFire = p.Callback("onFire"),
+                Spare = p.Callback("spare"),
             };
             h.LingerUntil = h.GoesOffAt + (long)(p.Float("linger", 0) * 1000);
             return h;
@@ -72,7 +79,7 @@ namespace Meteor.Map.Content
 
         public bool Affects(Character c)
         {
-            if (c == null || c.IsDead())
+            if (c == null || c.IsDead() || c.untargetable)
                 return false;
             switch (Hits)
             {
@@ -87,10 +94,16 @@ namespace Meteor.Map.Content
         public List<Character> Resolve(IEnumerable<Character> candidates)
         {
             Resolved = true;
+            OnFire?.Invoke();
             var hits = new List<Character>();
             foreach (var c in candidates)
-                if (Affects(c) && Shape.Contains(c.GetPosAsVector3()))
+                if (Affects(c) && Shape.Contains(c.GetPosAsVector3()) && !(Spare != null && Spare.Test(c)))
                     hits.Add(c);
+            if (Command != 0 && Damage == 0 && DamagePercent == 0)
+            {
+                ResolveCommand(hits);
+                return hits;
+            }
 
             var results = new List<CommandResult>();
             foreach (var c in hits)
@@ -108,6 +121,29 @@ namespace Meteor.Map.Content
             if (Source != null && (Animation != 0 || results.Count > 0))
                 Source.DoBattleAction(Command, Animation, results);
             return hits;
+        }
+
+        private void ResolveCommand(List<Character> hits)
+        {
+            BattleCommand command = Server.GetWorldManager().GetBattleCommand(Command)?.Clone();
+            if (Source == null || Source.CurrentArea == null || command == null)
+            {
+                Program.Log.Warn("Hazard {0}: no source or no battle command {1}.", Name, Command);
+                return;
+            }
+            var results = new CommandResultContainer();
+            foreach (var c in hits)
+            {
+                c.lastAttackedTime = GameClock.Now;
+                var action = new CommandResult(c.Id, command, (byte)Source.GetHitDirection(c), 1);
+                lua.LuaEngine.CallLuaBattleCommandFunction(Source, command, "weaponskill", "onSkillFinish", Source, c, command, action, results);
+            }
+            // Effect 1 on an empty result: the client applies the source's queued sub-state only when
+            // that result lands, so a marker's circle would otherwise stay up.
+            if (hits.Count == 0)
+                results.AddAction(new CommandResult(Source.Id, 0, 1));
+            results.CombineLists();
+            Source.DoBattleAction(command.id, Animation != 0 ? Animation : command.battleAnimation, results.GetList());
         }
     }
 

@@ -1,16 +1,16 @@
-require("Global");
-require("Ability");
+require("Global")
+require("Ability")
 
 function onAbilityPrepare(caster, target, ability)
-    return 0;
-end;
+	return 0
+end
 
 function onAbilityStart(caster, target, ability)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --How to do enmity?
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	--How to do enmity?
+	--DoAction handles rates, buffs, dealing damage
+	action:DoAction(caster, target, skill, actionContainer)
+end

@@ -32,7 +32,11 @@ namespace Meteor.Map.actors.chara.ai.state
             : base(owner, null)
         {
             owner.Disengage();
-            owner.ChangeState(SetActorStatePacket.MAIN_STATE_DEAD);
+            // Monsters die in main state 3, players in 1, as retail. A monster's goes out at once, ahead
+            // of the killing blow that applies it (Character.BroadcastStateNow).
+            owner.ChangeState((ushort)(owner is Player ? SetActorStatePacket.MAIN_STATE_DEAD : SetActorStatePacket.MAIN_STATE_DEAD2));
+            if (!(owner is Player))
+                owner.BroadcastStateNow();
             owner.statusEffects.RemoveStatusEffectsByFlags((uint)StatusEffectFlags.LoseOnDeath);
             //var deathStatePacket = SetActorStatePacket.BuildPacket(owner.actorId, SetActorStatePacket.MAIN_STATE_DEAD2, owner.currentSubState);
             //owner.zone.BroadcastPacketAroundActor(owner, deathStatePacket);
@@ -43,12 +47,20 @@ namespace Meteor.Map.actors.chara.ai.state
 
         public override bool Update(DateTime tick)
         {
+            // Revived from outside the AI (Return, raise, GM).
+            if (!owner.aiContainer.IsDead())
+                return true;
+
             // todo: set a flag on chara for accept raise, play animation and spawn
             if (owner.GetMod((uint)Modifier.Raise) > 0)
             {
                 owner.Spawn(tick);
                 return true;
             }
+
+            // A dead player stays dead until they Return or are raised.
+            if (owner is Player)
+                return false;
 
             // todo: handle raise etc
             if (tick >= despawnTime)

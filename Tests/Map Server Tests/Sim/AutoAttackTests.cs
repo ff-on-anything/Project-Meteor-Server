@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Xunit;
 
@@ -30,7 +31,7 @@ namespace Meteor.Map.Tests.Sim
         }
 
         [Fact]
-        public void FirstSwingLandsOnTheTickAfterEngaging()
+        public void FirstSwingLandsAfterThreeQuartersOfTheDelay()
         {
             using var w = SimWorld.Create();
             var p = w.AddPlayer(2, 10);
@@ -38,9 +39,11 @@ namespace Meteor.Map.Tests.Sim
             SimWorld.Durable(m);
 
             w.Attack(p, m);
-            w.Run(1);
+            w.Run(5);
 
-            Assert.Equal(0.1, w.Seconds(w.Of("action.result", p).First()), 3);
+            // The first tick at or past 75% of the delay.
+            double due = Math.Ceiling(p.GetAttackDelayMs() * 0.75 / 100.0) / 10.0;
+            Assert.Equal(due, w.Seconds(w.Of("action.result", p).First()), 3);
         }
 
         [Fact]

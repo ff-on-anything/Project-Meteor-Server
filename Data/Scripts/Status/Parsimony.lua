@@ -1,24 +1,45 @@
 require("Modifiers")
 require("BattleUtils")
 
---Forces crit of a single WS action from rear.
+--[[
+Parsimony (223233, from ability 27304): 30 s or until the next attack spell. That spell costs half
+MP. When its cast completes the caster gets back 21.5% of the damage dealt to all targets as MP
+(x1.25 with Enhanced Parsimony, tier 2) and the status ends. An interrupted cast keeps it.
+--]]
+
+local RETURN_RATE = 0.215
+local ENHANCED_MULT = 1.25
+
+local function isAttackSpell(skill)
+	return skill:GetCommandType() == CommandType.Spell and skill:GetActionType() == ActionType.Magic
+end
+
+--skill is a per-cast clone of the command.
 function onMagicCast(effect, caster, skill)
-    skill.mpCost = skill.mpCost / 2;
-end;
+	if isAttackSpell(skill) then
+		skill.mpCost = math.floor(skill.mpCost / 2)
+		effect:SetExtra(0)
+	end
+end
 
---Having two identical functions seems weird. also don't know if parsimony still activates if resisted or evaded?
 function onHit(effect, attacker, defender, skill, action, actionContainer)
-    if skill:GetCommandType() == CommandType.Spell then
-        local percent = 0.10;
+	if isAttackSpell(skill) then
+		effect:SetExtra(effect:GetExtra() + action.amount)
+	end
+end
 
-        if effect:GetTier() == 2 then
-            percent = 0.35;
-        end
+function onCommandFinish(effect, owner, skill, actionContainer)
+	if isAttackSpell(skill) then
+		local rate = RETURN_RATE
+		if effect:GetTier() == 2 then   --set by Command/Ability/Parsimony.lua with trait 27323
+			rate = rate * ENHANCED_MULT
+		end
 
-        --Parsimony returns 10% (35 traited) of damage done rounded up as MP.
-        local mpToReturn = math.ceil(percent * action.amount);
-        attacker:AddMP(mpToReturn);
-        actionContainer:AddMPAbsorbAction(0, 33007, mpToReturn);
-        defender.statusEffects:RemoveStatusEffect(effect, actionContainer, 30331, false);
-    end
+		local mpToReturn = math.ceil(rate * effect:GetExtra())
+		if mpToReturn > 0 then
+			owner:AddMP(mpToReturn)
+			actionContainer:AddMPAbsorbAction(owner.Id, 33007, mpToReturn)
+		end
+		owner.statusEffects:RemoveStatusEffect(effect, actionContainer, 30331, false)
+	end
 end

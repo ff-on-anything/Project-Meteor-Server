@@ -241,6 +241,12 @@ namespace Meteor.Map.actors.chara.ai
                 return false;
             }
 
+            if (target.untargetable && target != user)
+            {
+                error?.SetTextId(32547);
+                return false;
+            }
+
             //This skill can't be used on a corpse and target is dead
             if ((mainTarget & ValidTarget.Corpse) == 0 && target.IsDead())
             {

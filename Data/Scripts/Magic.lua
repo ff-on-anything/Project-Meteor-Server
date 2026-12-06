@@ -1,11 +1,11 @@
--- todo: add enums for status effects in global.lua
+-- todo: add enums for status effects in Global.lua
 require("Global")
 require("BattleUtils")
 
 magic =
 {
-    
-};
+
+}
 
 --[[
      statId - see BattleTemp.cs
@@ -13,31 +13,31 @@ magic =
      multiplier - 
   ]]
 function magic.HandleHealingMagic(caster, target, spell, action, statId, modifierId, multiplier, baseAmount)
-    potency = potency or 1.0;
-    healAmount = baseAmount;
-    
-    -- todo: shit based on mnd
-    local mind = caster:GetMod(Modifier.Mind);
-end;
+	potency = potency or 1.0
+	healAmount = baseAmount
+
+	-- todo: shit based on mnd
+	local mind = caster:GetMod(Modifier.Mind)
+end
 
 function magic.HandleAttackMagic(caster, target, spell, action, statId, modifierId, multiplier, baseAmount)
-    -- todo: actually handle this
-    damage = baseAmount or math.random(1,10) * 10;
-    
-    return damage;
-end;
+	-- todo: actually handle this
+	damage = baseAmount or math.random(1,10) * 10
+
+	return damage
+end
 
 function magic.HandleEvasion(caster, target, spell, action, statId, modifierId)
 
-    return false;
-end;
+	return false
+end
 
-function magic.HandleStoneskin(caster, target, spell, action, statId, modifierId, damage)
-    --[[
+function magic.handleStoneskin(caster, target, spell, action, statId, modifierId, damage)
+	--[[
     if target.statusEffects.HasStatusEffect(StatusEffect.Stoneskin) then
         -- todo: damage reduction
         return true;
     end;
     ]]
-    return false;
-end;
+	return false
+end

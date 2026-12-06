@@ -1,26 +1,26 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Hits enemies around the caster; comboed from Pummel it may inflict Slow. Potency 1.1 for its 1500 TP
+cost, x0.8 as an area attack, x1.1 for the 1.22a damage raise.
+--]]
+
+local params = {
+	potency = 1.1 * 0.8 * 1.1,
+	status = "combo",
+	statusChance = 0.5,
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
-
---Chance to inflict slow
-function onCombo(caster, target, skill)
-    skill.statusChance = 0.50;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

@@ -1,51 +1,22 @@
+require("Global")
+require("Shop")
+
 --[[
-
-PopulaceCompanyShop Script
-
-
-Functions:
-
-eventTalkStepCantUse()      -- When player tries to buy from another GC's shop
-eventTalkPreJoin()          -- Dialog for the shop
-eventTalkPreJoinQuest()     -- Tutorial dialog for the shop?
-eventTalkJoined(???)        -- Dialog for the shop, they salute.  Orphaned parameter?
-
-eventTalkFestival()         -- Festival Day Event Dialog
-eventTalkFestival2()        -- Festival Day Event Follow-up Dialog
-
-eventTalkMainMenu(???, ???) -- Shop menu for picking GC items
-eventShopMenuOpen()         -- Sets up shop menu.  Calls getSpecialEventWork, value 8 shows GC firework & 11 a Patriot's Choker
-eventShopMenuAsk()          -- Opens up the shop menu.
-eventShopMenuClose()
-
-eventGuideChocoboWhistle(???)   -- Tutorial dialog after purchasing Chocobo issuance slip.  Orphaned parameter?
-eventGuideTownTransport(index)  -- Tutorial dialog after purchasing an aetherpass.  Index is item ID.
-eventAskChocoboCustomize(index, price)  -- Chocobo Barding purchase dialog.  Index is item ID.
-eventChocoboCustomize()                 -- Follow-up dialog if you purchase Chocobo Barding.
-
-getGrandCompanyNumber()         -- Returns GC value of the NPC
-getShopItemStartIndex(index)    -- Gets starting index value based on GC shop
-getShopItemEndIndex(index)      -- Gets ending index value based on GC shop
-getShopSellingItemMax(???)      --
-getShopSellingItemDetail(player, ???, ???)
-
-eventTalkStepBreak()            -- Returns NPC to their starting direction
+Grand Company shop: sells the officer's company items for seals. Client functions:
+Data/Docs/Scripts/Chara/Npc/Populace/PopulaceCompanyShop.md.
 --]]
 
-require ("Global")
-require ("Shop")
-
 function init(npc)
-	return false, false, 0, 0;	
+	return false, false, 0, 0
 end
 
-gcOfficer = { 
+local gcOfficer = {
 [1500202] = 1, -- Limsa Shop
 [1500203] = 2, -- Grid Shop
 [1500201] = 3, -- Flame Shop
 }
 
-shopInfo = { -- [index] = { itemID, itemQuality, itemQuantity, itemCost, gcRank, city, special, itemCategory }
+local shopInfo = { -- [index] = { itemID, itemQuality, itemQuantity, itemCost, gcRank, city, special, itemCategory }
 [100001] = {3010403, 1, 10, 20, 0, 1, 0, 1},
 [100002] = {3010402, 1, 10, 30, 0, 1, 0, 1},
 [100003] = {3020202, 1, 1, 50, 0, 1, 0, 1},
@@ -451,56 +422,58 @@ shopInfo = { -- [index] = { itemID, itemQuality, itemQuantity, itemCost, gcRank,
 }
 
 function onEventStarted(player, npc, triggerName)
-    skipGCcheck = 0; -- 0 No,  1 Yes
-    playerGC = player.gcCurrent;
-    playerGCSeal = 1000200 + playerGC;
-    playerCurrentRank = 13;
-    npcId = npc:GetActorClassId(); 
-      
-    if (playerGC == gcOfficer[npcId] or  skipGCcheck == 1) then
-        callClientFunction(player, "eventTalkPreJoin");
-        --player:SendMessage(0x20, "", "[Info]: Client takes awhile to load GC shops");
-        while (true) do
-            
-            eventTalkChoice = callClientFunction(player, "eventTalkMainMenu", 8, 11);
-            --player:SendMessage(0x20, "", "eventTalkMainMenu: " .. tostring(eventTalkChoice));
+	local t3, buyIndex
+	local eventTalkChoice
+	local skipGCcheck = 0 -- 0 No,  1 Yes
+	local playerGc = player.gcCurrent
+	local playerGcSeal = 1000200 + playerGc
+	local playerCurrentRank = 13
+	local npcId = npc:GetActorClassId()
 
-            if (eventTalkChoice == 1) then 
-                t1, t2, t3 = callClientFunction(player, "eventShopMenuOpen");
-                
-                --player:SendMessage(0x20, "", "eventShopMenuOpen: " .. tostring(t1) .. ", ".. tostring(t2) .. ", ".. tostring(t3));
+	if playerGc == gcOfficer[npcId] or  skipGCcheck == 1 then
+		callClientFunction(player, "eventTalkPreJoin")
+		--player:SendMessage(0x20, "", "[Info]: Client takes awhile to load GC shops");
+		while true do
 
-                while (true) do
-                    -- TODO:  ADD RANK CHECK, CITY CHECK, AND ITEM-RANGE CHECK
-                    
-                    buyResult, buyIndex = callClientFunction(player, "eventShopMenuAsk");
-                    
-                    if (buyIndex == -1) then
-                        callClientFunction(player, "eventShopMenuClose");
-                        break;
-                    else
-                        -- [index] = { itemID, itemQuality, itemQuantity, itemCost gcRank, city, special, itemCategory }
-                        if (shopInfo[buyIndex][8] == 4) then
-                            location = INVENTORY_KEYITEMS;
-                        else    
-                            location = INVENTORY_NORMAL;  
-                        end
-                    end
-            
-                    purchaseItem(player, location, shopInfo[buyIndex][1], shopInfo[buyIndex][3], shopInfo[buyIndex][2], shopInfo[buyIndex][4], playerGCSeal);  
-                end
-                
-                --player:SendMessage(0x20, "", "Player picked an item at gcSealShopIndex " .. tostring(buyResult) .. ", ".. tostring(buyIndex));
-            
-            elseif (eventTalkChoice == -1) then
-                break;
-            end
-        end
-    else
-        callClientFunction(player, "eventTalkStepCantUse");
-    end        
-    callClientFunction(player, "eventTalkStepBreak");
-    player:EndEvent();
+			eventTalkChoice = callClientFunction(player, "eventTalkMainMenu", 8, 11)
+			--player:SendMessage(0x20, "", "eventTalkMainMenu: " .. tostring(eventTalkChoice));
+
+			if eventTalkChoice == 1 then
+				t1, t2, t3 = callClientFunction(player, "eventShopMenuOpen")
+
+				--player:SendMessage(0x20, "", "eventShopMenuOpen: " .. tostring(t1) .. ", ".. tostring(t2) .. ", ".. tostring(t3));
+
+				while true do
+					-- TODO:  ADD RANK CHECK, CITY CHECK, AND ITEM-RANGE CHECK
+
+					buyResult, buyIndex = callClientFunction(player, "eventShopMenuAsk")
+
+					if buyIndex == -1 then
+						callClientFunction(player, "eventShopMenuClose")
+						break
+					else
+						-- [index] = { itemID, itemQuality, itemQuantity, itemCost gcRank, city, special, itemCategory }
+						if shopInfo[buyIndex][8] == 4 then
+							location = INVENTORY_KEYITEMS
+						else
+							location = INVENTORY_NORMAL
+						end
+					end
+
+					purchaseItem(player, location, shopInfo[buyIndex][1], shopInfo[buyIndex][3], shopInfo[buyIndex][2], shopInfo[buyIndex][4], playerGcSeal)
+				end
+
+				--player:SendMessage(0x20, "", "Player picked an item at gcSealShopIndex " .. tostring(buyResult) .. ", ".. tostring(buyIndex));
+
+			elseif eventTalkChoice == -1 then
+				break
+			end
+		end
+	else
+		callClientFunction(player, "eventTalkStepCantUse")
+	end
+	callClientFunction(player, "eventTalkStepBreak")
+	player:EndEvent()
 end
 
 

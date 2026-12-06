@@ -1,0 +1,54 @@
+require("Global")
+require("QuestFlow")
+require("Quest/Man/Man406")
+
+--[[
+Futures Perfect (Man406) SEQ_025, Camp Revenant's Toll after the vision (SimpleContentMan40604).
+Walking out warns at CAUTION_DISTANCE from the wake mark and at EXIT_DISTANCE leaves the instance
+where the player stands. A teleport out (the usual way to the report) just releases it.
+--]]
+
+local CAUTION_DISTANCE = 35.0
+local EXIT_DISTANCE    = 40.0
+local TEXT_LEAVING_INSTANCE = 34109
+local TEXT_LEFT_INSTANCE    = 34110
+
+function init()
+	return "/Director/Quest/QuestDirectorEventMan40602"
+end
+
+function onEventStarted(player, director, triggerName)
+	local area = player.CurrentArea
+	player:EndEvent()
+	local quest = player:GetQuest("Man406")
+	if quest ~= nil then
+		quest:UpdateENPCs()
+	end
+
+	local mark = AFTERMATH_LANDING
+	local cautioned = false
+	while player.CurrentArea == area do
+		wait(1)
+		if player.CurrentArea ~= area then
+			break
+		end
+		local d = math.sqrt((player.positionX - mark[2]) ^ 2 + (player.positionZ - mark[4]) ^ 2)
+		if d > EXIT_DISTANCE then
+			player:SendGameMessage(GetWorldMaster(), TEXT_LEFT_INSTANCE, 0x20)
+			pcall(function() area:ContentFinished() end)
+			warpToPublic(player)
+			return
+		elseif d > CAUTION_DISTANCE then
+			if not cautioned then
+				cautioned = true
+				player:SendGameMessage(GetWorldMaster(), TEXT_LEAVING_INSTANCE, 0x20)
+			end
+		else
+			cautioned = false
+		end
+	end
+	pcall(function() area:ContentFinished() end)
+end
+
+function main()
+end

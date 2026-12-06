@@ -1,29 +1,32 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Twofold attack. Comboed from Sucker Punch, the first hit may Pacify (base chance 0.5, rolled through
+enfeebling potency). Potency 1.35 for 2000 TP, x1.1 for the 1.22a damage raise, split over two hits.
+--]]
+
+local params = {
+	potency = 1.35 * 1.1 / 2,
+	status = "none",
+	after = function(caster, target, skill, action, container, combo)
+		if combo and action.hitNum == 1 and action:ActionLanded() then
+			local listed = 0.5;
+			skill.statusChance = formulas.statusLandChance(caster, target, skill.statusId, listed, "rider");
+			action:TryStatus(caster, target, skill, container, true);
+		end
+	end,
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
-
---Chance to render target unable to use weaponskills (pacification)
-function onPositional(caster, target, skill)
-    skill.statusChance = 0.50;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Status only seems to apply on the first hit
-    if(action:ActionLanded() and action.hitNum == 1) then
-        --Try to apply status effect
-        action:TryStatus(caster, target, skill, actionContainer, true);
-    end
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

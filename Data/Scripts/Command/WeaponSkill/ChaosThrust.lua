@@ -1,26 +1,27 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Sixfold attack with a critical damage bonus; comboed from Impulse Drive it gains crit rate. Potency
+1.8 for 3000 TP, x1.2 for the 80 s recast, split over six hits.
+--]]
+
+local params = {
+	potency = 1.8 * 1.2 / 6,
+	comboCrit = 15,
+	critDamage = 0.2,
+	status = "none",
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
-
---Increased crit hit rating
-function onCombo(caster, target, skill)
-    skill.bonusCritRate = 100;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

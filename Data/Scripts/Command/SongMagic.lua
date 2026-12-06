@@ -1,19 +1,15 @@
-require ("Global")
-require ("Utils")
+require("Global")
+require("Utils")
 
 --[[
-
-AttackWeaponSkill Script
-
-Finds the correct weaponskill subscript to fire when a weaponskill actor is activated.
-
+Bard songs: casts the command's spell on the target.
 --]]
 
 local attackMagicHandlers = {
-    
+
 }
 
 function onEventStarted(player, command, eventType, eventName, arg1, arg2, arg3, arg4, targetActor, arg5, arg6, arg7, arg8)
-	player:Cast(command.Id, targetActor);
-	player:EndEvent();
-end;
+	player:Cast(command.Id, targetActor)
+	player:EndEvent()
+end

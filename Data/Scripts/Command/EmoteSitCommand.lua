@@ -6,18 +6,18 @@ EmoteSitCommand Script
 
 function onEventStarted(player, actor, eventType, eventName, emoteId)
 
-	if (player:GetState() == 0) then						
-		if (emoteId == 0x2712) then
-			player:ChangeState(11);
+	if player:GetState() == 0 then
+		if emoteId == 0x2712 then
+			player:ChangeState(11)
 		else
-			player:ChangeState(13);
+			player:ChangeState(13)
 		end
 	else
-		player:ChangeState(0);
+		player:ChangeState(0)
 	end
-	
-	player:EndEvent();
-	
+
+	player:EndEvent()
+
 end
 
 function onEventUpdate(player, npc)

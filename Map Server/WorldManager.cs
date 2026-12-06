@@ -41,6 +41,8 @@ using Meteor.Map.actors.chara;
 using Meteor.Map.actors.chara.player;
 using Meteor.Map.packets.send.actor.inventory;
 using Meteor.Map.navigation;
+using Meteor.Map.Content;
+using Meteor.Map.Actors.QuestNS;
 
 namespace Meteor.Map
 {
@@ -52,7 +54,7 @@ namespace Meteor.Map
         // Held while zones update and while any script runs (see XLuaEngine). Taking it before any
         // other lock, on every thread, keeps two threads from each waiting for a lock the other holds.
         public static readonly object ZoneLock = new object();
-        private Dictionary<uint, List<SeamlessBoundry>> seamlessBoundryList;
+        private SeamlessMap seamlessMap;
         private Dictionary<uint, ActorClass> actorClasses = new Dictionary<uint,ActorClass>();
         private Dictionary<ulong, Party> currentPlayerParties = new Dictionary<ulong, Party>(); //GroupId, Party object
         private Dictionary<uint, StatusEffect> statusEffectList = new Dictionary<uint, StatusEffect>();
@@ -187,7 +189,7 @@ namespace Meteor.Map
 
         public void LoadSeamlessBoundryList()
         {
-            seamlessBoundryList = new Dictionary<uint, List<SeamlessBoundry>>();
+            SeamlessMap map = new SeamlessMap();
             int count = 0;
             using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
             {
@@ -226,10 +228,7 @@ namespace Meteor.Map
                             float m_x2 = reader.GetFloat("merge_boundingbox_x2");
                             float m_y2 = reader.GetFloat("merge_boundingbox_y2");
                             
-                            if (!seamlessBoundryList.ContainsKey(regionId))
-                                seamlessBoundryList.Add(regionId, new List<SeamlessBoundry>());
-
-                            seamlessBoundryList[regionId].Add(new SeamlessBoundry(regionId, zoneId1, zoneId2, z1_x1, z1_y1, z1_x2, z1_y2, z2_x1, z2_y1, z2_x2, z2_y2, m_x1, m_y1, m_x2, m_y2));
+                            map.AddRow(new SeamlessBoundry(regionId, zoneId1, zoneId2, z1_x1, z1_y1, z1_x2, z1_y2, z2_x1, z2_y1, z2_x2, z2_y2, m_x1, m_y1, m_x2, m_y2));
 
                             count++;
                         }
@@ -243,7 +242,28 @@ namespace Meteor.Map
                 }
             }
 
+            seamlessMap = map;
             Program.Log.Info(String.Format("Loaded {0} region seamless boundries.", count));
+        }
+
+        // Call after LoadENPCs: a city half's territory is where its public spawns stand.
+        public void LoadSeamlessTerritories()
+        {
+            if (seamlessMap == null)
+                return;
+            int anchors = 0;
+            foreach (Zone zone in zoneList.Values)
+            {
+                if (!seamlessMap.HasRegion(zone.RegionId))
+                    continue;
+                seamlessMap.SetTown(zone.ZoneId, zone.ZoneName != null && zone.ZoneName.Contains("Town"));
+                foreach (SpawnLocation spawn in zone.GetSpawnLocations())
+                {
+                    seamlessMap.AddAnchor(zone.ZoneId, spawn.x, spawn.y, spawn.z);
+                    anchors++;
+                }
+            }
+            Program.Log.Info("Loaded {0} seamless territory anchors.", anchors);
         }
 
         public void LoadActorClasses()
@@ -318,9 +338,88 @@ namespace Meteor.Map
             Program.Log.Info(String.Format("Loaded {0} actor classes.", count));
         }
 
+        // Per-spawn event conditions for a spawn whose trigger differs from its actor class's, keyed
+        // zoneId/uniqueId. A missing table means no overrides.
+        private Dictionary<string, string> LoadENPCEventConditionOverrides()
+        {
+            var overrides = new Dictionary<string, string>();
+            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    MySqlCommand cmd = new MySqlCommand("SELECT zoneId, uniqueId, eventConditions FROM server_eventnpc_spawn_eventconditions", conn);
+                    using (MySqlDataReader reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                            overrides[reader.GetUInt32("zoneId") + "/" + reader.GetString("uniqueId")] = reader.GetString("eventConditions");
+                    }
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Warn("No ENPC event condition overrides loaded: {0}", e.Message);
+                }
+            }
+            return overrides;
+        }
+
+        // zoneId/uniqueId -> the quests that own the spawn, each with the sequence range it shows in.
+        // Missing table = everything public; a table without the sequence columns admits every sequence.
+        private Dictionary<string, QuestGate[]> LoadENPCQuestGates()
+        {
+            var gates = new Dictionary<string, List<QuestGate>>();
+            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    bool hasRange = true;
+                    MySqlCommand cmd = new MySqlCommand("SELECT zoneId, uniqueId, questId, minSequence, maxSequence FROM server_eventnpc_quest_gated", conn);
+                    MySqlDataReader reader;
+                    try
+                    {
+                        reader = cmd.ExecuteReader();
+                    }
+                    catch (MySqlException)
+                    {
+                        hasRange = false;
+                        reader = new MySqlCommand("SELECT zoneId, uniqueId, questId FROM server_eventnpc_quest_gated", conn).ExecuteReader();
+                    }
+                    using (reader)
+                    {
+                        while (reader.Read())
+                        {
+                            string key = reader.GetUInt32("zoneId") + "/" + reader.GetString("uniqueId");
+                            if (!gates.ContainsKey(key))
+                                gates[key] = new List<QuestGate>();
+                            ushort min = 0, max = ushort.MaxValue;
+                            if (hasRange)
+                            {
+                                if (!reader.IsDBNull(reader.GetOrdinal("minSequence")))
+                                    min = reader.GetUInt16("minSequence");
+                                if (!reader.IsDBNull(reader.GetOrdinal("maxSequence")))
+                                    max = reader.GetUInt16("maxSequence");
+                            }
+                            gates[key].Add(new QuestGate(reader.GetUInt32("questId"), min, max));
+                        }
+                    }
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Warn("No ENPC quest gates loaded: {0}", e.Message);
+                }
+            }
+            var result = new Dictionary<string, QuestGate[]>();
+            foreach (var pair in gates)
+                result[pair.Key] = pair.Value.ToArray();
+            return result;
+        }
+
         public void LoadENPCs()
         {
             int count = 0;
+            Dictionary<string, string> eventConditionOverrides = LoadENPCEventConditionOverrides();
+            Dictionary<string, QuestGate[]> questGates = LoadENPCQuestGates();
             using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
             {
                 try
@@ -374,6 +473,12 @@ namespace Meteor.Map
                             uint instanceId = !reader.IsDBNull(reader.GetOrdinal("instanceId")) ? reader.GetUInt32("instanceId") : 0;
 
                             SpawnLocation spawn = new SpawnLocation(classId, uniqueId, zoneId, privAreaName, privAreaType, x, y, z, rot, motionPack, layoutId, instanceId);
+                            string eventConditionOverride;
+                            if (uniqueId != "" && eventConditionOverrides.TryGetValue(zoneId + "/" + uniqueId, out eventConditionOverride))
+                                spawn.eventConditions = eventConditionOverride;
+                            QuestGate[] gate;
+                            if (uniqueId != "" && questGates.TryGetValue(zoneId + "/" + uniqueId, out gate))
+                                spawn.questGates = gate;
 
                             zone.AddSpawnLocation(spawn);
 
@@ -424,7 +529,7 @@ namespace Meteor.Map
                     foreach (var zonePair in zoneList)
                     {
                         Area zone = zonePair.Value;
-                        
+
                         MySqlCommand cmd = new MySqlCommand(query, conn);
                         cmd.Parameters.AddWithValue("@zoneId", zonePair.Key);
 
@@ -432,70 +537,79 @@ namespace Meteor.Map
                         {
                             while (reader.Read())
                             {
-                                int actorId = zone.AllocateActorNumber();
-
-                                // todo: add to private areas, set up immunity, mob linking,
-                                // - load skill/spell/drop lists, set detection icon, load pool/family/group mods
-
-                                var battleNpc = new BattleNpc(actorId, Server.GetWorldManager().GetActorClass(reader.GetUInt32("actorClassId")),
-                                    reader.GetString("scriptName"), zone, reader.GetFloat("positionX"), reader.GetFloat("positionY"), reader.GetFloat("positionZ"), reader.GetFloat("rotation"),
-                                    reader.GetUInt16("actorState"), reader.GetUInt32("animationId"), "");
-
-                                battleNpc.SetBattleNpcId(reader.GetUInt32("bnpcId"));
-
-                                battleNpc.poolId = reader.GetUInt32("poolId");
-                                battleNpc.genusId = reader.GetUInt32("genusId");
-                                battleNpcPoolMods.TryGetValue(battleNpc.poolId, out battleNpc.poolMods);
-                                battleNpcGenusMods.TryGetValue(battleNpc.genusId, out battleNpc.genusMods);
-                                battleNpcSpawnMods.TryGetValue(battleNpc.GetBattleNpcId(), out battleNpc.spawnMods);
-
-                                battleNpc.SetMod((uint)Modifier.MovementSpeed, reader.GetByte("speed"));
-                                battleNpc.neutral = reader.GetByte("aggroType") == 0;
-                                battleNpc.linkType = reader.GetByte("linkType");
-
-                                battleNpc.SetDetectionType(reader.GetUInt32("detection"));
-                                battleNpc.kindredType = (KindredType)reader.GetUInt32("kindredId");
-                                battleNpc.npcSpawnType = (NpcSpawnType)reader.GetUInt32("spawnType");
-
-                                battleNpc.charaWork.parameterSave.state_mainSkill[0] = reader.GetByte("currentJob");
-                                battleNpc.charaWork.parameterSave.state_mainSkillLevel = (short)Dice.Shared.Next(reader.GetByte("minLevel"), reader.GetByte("maxLevel") + 1);
-
-                                battleNpc.factionId = reader.GetByte("allegiance") == 1 ? Meteor.Map.AI.Factions.PlayerAlly : Meteor.Map.AI.Factions.Monster;
-
-                                // todo: setup private areas and other crap and
-                                // set up rest of stat resists
-                                battleNpc.SetMod((uint)Modifier.Hp, reader.GetUInt32("hp"));
-                                battleNpc.SetMod((uint)Modifier.HpPercent, reader.GetUInt32("hpp"));
-                                battleNpc.SetMod((uint)Modifier.Mp, reader.GetUInt32("mp"));
-                                battleNpc.SetMod((uint)Modifier.MpPercent, reader.GetUInt32("mpp"));
-                                battleNpc.SetMod((uint)Modifier.TpPercent, reader.GetUInt32("tpp"));
-
-                                battleNpc.SetMod((uint)Modifier.Strength, reader.GetUInt32("str"));
-                                battleNpc.SetMod((uint)Modifier.Vitality, reader.GetUInt32("vit"));
-                                battleNpc.SetMod((uint)Modifier.Dexterity, reader.GetUInt32("dex"));
-                                battleNpc.SetMod((uint)Modifier.Intelligence, reader.GetUInt32("int"));
-                                battleNpc.SetMod((uint)Modifier.Mind, reader.GetUInt32("mnd"));
-                                battleNpc.SetMod((uint)Modifier.Piety, reader.GetUInt32("pie"));
-                                battleNpc.SetMod((uint)Modifier.Attack, reader.GetUInt32("att"));
-                                battleNpc.SetMod((uint)Modifier.Accuracy, reader.GetUInt32("acc"));
-                                battleNpc.SetMod((uint)Modifier.Defense, reader.GetUInt32("def"));
-                                battleNpc.SetMod((uint)Modifier.Evasion, reader.GetUInt32("eva"));
-
-                                battleNpc.dropListId = reader.GetUInt32("dropListId");
-                                battleNpc.CalculateBaseStats();
-
-                                //battleNpc.SetMod((uint)Modifier.ResistFire, )
-
-                                // todo: this is dumb
-                                if (battleNpc.npcSpawnType == NpcSpawnType.Normal)
+                                // One bad row (an actor class that didn't load) must not stop the whole load.
+                                try
                                 {
-                                    zone.AddActorToZone(battleNpc);
-                                    count++;
+                                    int actorId = zone.AllocateActorNumber();
+
+                                    // todo: add to private areas, set up immunity, mob linking,
+                                    // - load skill/spell/drop lists, set detection icon, load pool/family/group mods
+
+                                    var spawnPos = ReadSpawnPosition(reader, zone);
+                                    var battleNpc = new BattleNpc(actorId, Server.GetWorldManager().GetActorClass(reader.GetUInt32("actorClassId")),
+                                        reader.GetString("scriptName"), zone, spawnPos.X, spawnPos.Y, spawnPos.Z, reader.GetFloat("rotation"),
+                                        reader.GetUInt16("actorState"), reader.GetUInt32("animationId"), "");
+
+                                    battleNpc.SetBattleNpcId(reader.GetUInt32("bnpcId"));
+
+                                    battleNpc.poolId = reader.GetUInt32("poolId");
+                                    battleNpc.genusId = reader.GetUInt32("genusId");
+                                    battleNpcPoolMods.TryGetValue(battleNpc.poolId, out battleNpc.poolMods);
+                                    battleNpcGenusMods.TryGetValue(battleNpc.genusId, out battleNpc.genusMods);
+                                    battleNpcSpawnMods.TryGetValue(battleNpc.GetBattleNpcId(), out battleNpc.spawnMods);
+
+                                    battleNpc.SetMod((uint)Modifier.MovementSpeed, reader.GetByte("speed"));
+                                    battleNpc.neutral = reader.GetByte("aggroType") == 0;
+                                    battleNpc.linkType = reader.GetByte("linkType");
+
+                                    battleNpc.SetDetectionType(reader.GetUInt32("detection"));
+                                    battleNpc.kindredType = (KindredType)reader.GetUInt32("kindredId");
+                                    battleNpc.npcSpawnType = (NpcSpawnType)reader.GetUInt32("spawnType");
+
+                                    battleNpc.charaWork.parameterSave.state_mainSkill[0] = reader.GetByte("currentJob");
+                                    battleNpc.charaWork.parameterSave.state_mainSkillLevel = (short)Dice.Shared.Next(reader.GetByte("minLevel"), reader.GetByte("maxLevel") + 1);
+
+                                    battleNpc.factionId = reader.GetByte("allegiance") == 1 ? Meteor.Map.AI.Factions.PlayerAlly : Meteor.Map.AI.Factions.Monster;
+
+                                    // todo: setup private areas and other crap and
+                                    // set up rest of stat resists
+                                    battleNpc.SetMod((uint)Modifier.Hp, reader.GetUInt32("hp"));
+                                    battleNpc.SetMod((uint)Modifier.HpPercent, reader.GetUInt32("hpp"));
+                                    battleNpc.SetMod((uint)Modifier.Mp, reader.GetUInt32("mp"));
+                                    battleNpc.SetMod((uint)Modifier.MpPercent, reader.GetUInt32("mpp"));
+                                    battleNpc.SetMod((uint)Modifier.TpPercent, reader.GetUInt32("tpp"));
+
+                                    battleNpc.SetMod((uint)Modifier.Strength, reader.GetUInt32("str"));
+                                    battleNpc.SetMod((uint)Modifier.Vitality, reader.GetUInt32("vit"));
+                                    battleNpc.SetMod((uint)Modifier.Dexterity, reader.GetUInt32("dex"));
+                                    battleNpc.SetMod((uint)Modifier.Intelligence, reader.GetUInt32("int"));
+                                    battleNpc.SetMod((uint)Modifier.Mind, reader.GetUInt32("mnd"));
+                                    battleNpc.SetMod((uint)Modifier.Piety, reader.GetUInt32("pie"));
+                                    battleNpc.SetMod((uint)Modifier.Attack, reader.GetUInt32("att"));
+                                    battleNpc.SetMod((uint)Modifier.Accuracy, reader.GetUInt32("acc"));
+                                    battleNpc.SetMod((uint)Modifier.Defense, reader.GetUInt32("def"));
+                                    battleNpc.SetMod((uint)Modifier.Evasion, reader.GetUInt32("eva"));
+
+                                    battleNpc.dropListId = reader.GetUInt32("dropListId");
+                                    ApplyBattleNpcSetup(battleNpc, reader);
+
+                                    //battleNpc.SetMod((uint)Modifier.ResistFire, )
+
+                                    // todo: this is dumb
+                                    if (battleNpc.npcSpawnType == NpcSpawnType.Normal)
+                                    {
+                                        zone.AddActorToZone(battleNpc);
+                                        count++;
+                                    }
+                                }
+                                catch (Exception e)
+                                {
+                                    Program.Log.Error("Skipping battle npc spawn {0}: {1}", reader["bnpcId"], e.Message);
                                 }
                             }
                         }
                     }
-                    Program.Log.Info("Loaded {0} BNPC(s).", count);
+Program.Log.Info("Loaded {0} BNPC(s); {1} spawn(s) had no navmesh ground near.", count, spawnsOffMesh);
                 }
                 catch (MySqlException e)
                 {
@@ -521,6 +635,52 @@ namespace Meteor.Map
             NavMeshManager.LoadForZones(zoneList.Values);
             CollisionManager.FindForZones(zoneList.Values);
         }
+
+        // Pool weapon delay and damage multiplier, then pool, family and spawn mods (in that order, so
+        // the more specific wins), respawn time and the derived stats.
+        // Seed rows carry an approximate height (often 0): put each spawn on its zone's navmesh, within
+        // SPAWN_MAX_MOVE of the row. A row with no ground near keeps its raw position.
+        private const float SPAWN_MAX_MOVE = 32.0f;
+        private static int spawnsOffMesh;
+
+        private static Vector3 ReadSpawnPosition(MySqlDataReader reader, Area area)
+        {
+            float x = reader.GetFloat("positionX"), y = reader.GetFloat("positionY"), z = reader.GetFloat("positionZ");
+            var navMesh = Meteor.Map.utils.NavmeshUtils.GetNavMesh(area);
+            if (navMesh == null)
+                return new Vector3(x, y, z);
+            var check = navMesh.ProjectSpawn(x, y, z, out var snapped);
+            bool tooFar = snapped != null && Utils.XZDistanceSquared(x, z, snapped.X, snapped.Z) > SPAWN_MAX_MOVE * SPAWN_MAX_MOVE;
+            if (snapped == null || check == SpawnCheck.NotFound || tooFar)
+            {
+                spawnsOffMesh++;
+                Program.Log.Debug("Spawn {0} in {1} at ({2:F1}, {3:F1}, {4:F1}) has no navmesh ground near; it keeps its position.",
+                    reader["bnpcId"], area.ZoneName, x, y, z);
+                return new Vector3(x, y, z);
+            }
+            return snapped;
+        }
+
+        private static void ApplyBattleNpcSetup(BattleNpc battleNpc, MySqlDataReader reader)
+        {
+            ushort delay = reader.GetUInt16("combatDelay");
+            if (delay > 0)
+                battleNpc.SetMod((uint)Modifier.Delay, delay);
+            battleNpc.SetMod((uint)Modifier.CombatDmgMult, reader.GetFloat("combatDmgMult"));
+            foreach (var mods in new[] { battleNpc.poolMods, battleNpc.genusMods, battleNpc.spawnMods })
+            {
+                if (mods == null)
+                    continue;
+                foreach (var a in mods.mobModList)
+                    battleNpc.SetMobMod(a.Key, (long)a.Value.value);
+                foreach (var a in mods.modList)
+                    battleNpc.SetMod(a.Key, (long)a.Value.value);
+            }
+            battleNpc.SetRespawnTime(reader.GetUInt32("respawnTime"));
+            battleNpc.CalculateBaseStats();
+            battleNpc.RecalculateStats();
+        }
+
 
         public BattleNpc SpawnBattleNpcById(uint id, Area area = null)
         {
@@ -568,15 +728,16 @@ namespace Meteor.Map
 
                             // todo: add to private areas, set up immunity, mob linking,
                             // - load skill/spell/drop lists, set detection icon, load pool/family/group mods
+                            var spawnPos = ReadSpawnPosition(reader, area);
                             BattleNpc battleNpc = null;
 
                             if (reader.GetByte("allegiance") == 1)
                                 battleNpc = new Ally(actorId, Server.GetWorldManager().GetActorClass(reader.GetUInt32("actorClassId")),
-                                reader.GetString("scriptName"), area, reader.GetFloat("positionX"), reader.GetFloat("positionY"), reader.GetFloat("positionZ"), reader.GetFloat("rotation"),
+                                reader.GetString("scriptName"), area, spawnPos.X, spawnPos.Y, spawnPos.Z, reader.GetFloat("rotation"),
                                 reader.GetUInt16("actorState"), reader.GetUInt32("animationId"), "");
                             else
                                 battleNpc = new BattleNpc(actorId, Server.GetWorldManager().GetActorClass(reader.GetUInt32("actorClassId")),
-                                reader.GetString("scriptName"), area, reader.GetFloat("positionX"), reader.GetFloat("positionY"), reader.GetFloat("positionZ"), reader.GetFloat("rotation"),
+                                reader.GetString("scriptName"), area, spawnPos.X, spawnPos.Y, spawnPos.Z, reader.GetFloat("rotation"),
                                 reader.GetUInt16("actorState"), reader.GetUInt32("animationId"), "");
                             
                             battleNpc.SetBattleNpcId(reader.GetUInt32("bnpcId"));
@@ -619,48 +780,9 @@ namespace Meteor.Map
                             battleNpc.SetMod((uint)Modifier.Defense, reader.GetUInt32("def"));
                             battleNpc.SetMod((uint)Modifier.Evasion, reader.GetUInt32("eva"));
 
-                            if (battleNpc.poolMods != null)
-                            {
-                                foreach (var a in battleNpc.poolMods.mobModList)
-                                {
-                                    battleNpc.SetMobMod(a.Value.id, (long)(a.Value.value));
-                                }
-                                foreach (var a in battleNpc.poolMods.modList)
-                                {
-                                    battleNpc.SetMod(a.Key, (long)(a.Value.value));
-                                }
-                            }
-
-                            if (battleNpc.genusMods != null)
-                            {
-                                foreach (var a in battleNpc.genusMods.mobModList)
-                                {
-                                    battleNpc.SetMobMod(a.Key, (long)(a.Value.value));
-                                }
-                                foreach (var a in battleNpc.genusMods.modList)
-                                {
-                                    battleNpc.SetMod(a.Key, (long)(a.Value.value));
-                                }
-                            }
-
-                            if(battleNpc.spawnMods != null)
-                            {
-                                foreach (var a in battleNpc.spawnMods.mobModList)
-                                {
-                                    battleNpc.SetMobMod(a.Key, (long)(a.Value.value));
-                                }
-
-                                foreach (var a in battleNpc.spawnMods.modList)
-                                {
-                                    battleNpc.SetMod(a.Key, (long)(a.Value.value));
-                                }
-                            }
-
                             battleNpc.dropListId = reader.GetUInt32("dropListId");
                             battleNpc.SetBattleNpcId(reader.GetUInt32("bnpcId"));
-                            battleNpc.SetRespawnTime(reader.GetUInt32("respawnTime"));
-                            battleNpc.CalculateBaseStats();
-                            battleNpc.RecalculateStats();
+                            ApplyBattleNpcSetup(battleNpc, reader);
                             //battleNpc.SetMod((uint)Modifier.ResistFire, )
                             bnpc = battleNpc;
                             area.AddActorToZone(battleNpc);
@@ -682,7 +804,7 @@ namespace Meteor.Map
         }
 
         // kind: battlenpc, ally or pet.
-        public BattleNpc CreateBattleNpcFromPool(uint poolId, Area area, float x, float y, float z, float rot, int level, string kind)
+        public BattleNpc CreateBattleNpcFromPool(uint poolId, Area area, float x, float y, float z, float rot, int level, string kind, SpawnLook look = null)
         {
             BattleNpc battleNpc = null;
             using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
@@ -710,21 +832,25 @@ namespace Meteor.Map
                             return null;
                         }
 
-                        ActorClass actorClass = GetActorClass(reader.GetUInt32("actorClassId"));
+                        uint classId = look != null && look.ClassId != 0 ? look.ClassId : reader.GetUInt32("actorClassId");
+                        ActorClass actorClass = GetActorClass(classId);
                         if (actorClass == null)
                         {
-                            Program.Log.Error("Battle npc pool {0}: actor class {1} is not loaded.", poolId, reader.GetUInt32("actorClassId"));
+                            Program.Log.Error("Battle npc pool {0}: actor class {1} is not loaded.", poolId, classId);
                             return null;
                         }
+                        if (!string.IsNullOrEmpty(look?.ClassPath) && look.ClassPath != actorClass.classPath)
+                            actorClass = new ActorClass(actorClass.actorClassId, look.ClassPath, actorClass.displayNameId, actorClass.propertyFlags,
+                                actorClass.eventConditions, actorClass.pushCommand, actorClass.pushCommandSub, actorClass.pushCommandPriority);
 
                         int actorNumber = area.AllocateActorNumber();
                         string name = reader.GetString("name");
-                        if (kind == "ally")
-                            battleNpc = new Ally(actorNumber, actorClass, name, area, x, y, z, rot, 0, 0, null);
-                        else if (kind == "pet")
-                            battleNpc = new Pet(actorNumber, actorClass, name, area, x, y, z, rot, 0, 0, null);
+                        if (string.Equals(kind, "Ally", StringComparison.OrdinalIgnoreCase))
+                            battleNpc = new Ally(actorNumber, actorClass, name, area, x, y, z, rot, 0, 0, look?.Name);
+                        else if (string.Equals(kind, "Pet", StringComparison.OrdinalIgnoreCase))
+                            battleNpc = new Pet(actorNumber, actorClass, name, area, x, y, z, rot, 0, 0, look?.Name);
                         else
-                            battleNpc = new BattleNpc(actorNumber, actorClass, name, area, x, y, z, rot, 0, 0, null);
+                            battleNpc = new BattleNpc(actorNumber, actorClass, name, area, x, y, z, rot, 0, 0, look?.Name);
 
                         // The Mover walks at these speeds; this constructor leaves them at 0.
                         battleNpc.ResetMoveSpeeds();
@@ -778,6 +904,138 @@ namespace Meteor.Map
             return battleNpc;
         }
 
+        #region Leve monsters
+        // Pool + genus + group row of a leve monster, read once per pool.
+        private class LeveMobTemplate
+        {
+            public uint poolId, genusId, actorClassId, detection, kindredId, dropListId;
+            public byte speed, aggroType, linkType, currentJob;
+            public ushort combatDelay;
+            public float combatDmgMult;
+            public uint hpp, mpp, tpp, str, vit, dex, intel, mnd, pie, att, acc, def, eva;
+            public string scriptName;
+        }
+        private readonly Dictionary<uint, LeveMobTemplate> leveMobTemplates = new Dictionary<uint, LeveMobTemplate>();
+
+        private LeveMobTemplate GetLeveMobTemplate(uint poolId)
+        {
+            lock (leveMobTemplates)
+            {
+                if (leveMobTemplates.TryGetValue(poolId, out var cached))
+                    return cached;
+            }
+            LeveMobTemplate t = null;
+            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    // The group row is optional (field pools have several; leve pools one, groupId = poolId).
+                    var cmd = new MySqlCommand(@"
+                        SELECT bpo.poolId, bpo.genusId, bpo.actorClassId, bpo.currentJob, bpo.combatDelay, bpo.combatDmgMult,
+                        bpo.aggroType, bpo.linkType, bge.speed, bge.kindredId, bge.detection, bge.hpp, bge.mpp,
+                        bge.tpp, bge.str, bge.vit, bge.dex, bge.int, bge.mnd, bge.pie, bge.att, bge.acc, bge.def, bge.eva,
+                        COALESCE((SELECT dropListId FROM server_battlenpc_groups g WHERE g.poolId = bpo.poolId ORDER BY (g.groupId = bpo.poolId) DESC, g.groupId LIMIT 1), 0) AS dropListId,
+                        COALESCE((SELECT scriptName FROM server_battlenpc_groups g WHERE g.poolId = bpo.poolId ORDER BY (g.groupId = bpo.poolId) DESC, g.groupId LIMIT 1), '') AS scriptName
+                        FROM server_battlenpc_pools bpo INNER JOIN server_battlenpc_genus bge ON bpo.genusId = bge.genusId
+                        WHERE bpo.poolId = @poolId", conn);
+                    cmd.Parameters.AddWithValue("@poolId", poolId);
+                    using (MySqlDataReader r = cmd.ExecuteReader())
+                    {
+                        if (r.Read())
+                        {
+                            t = new LeveMobTemplate
+                            {
+                                poolId = r.GetUInt32("poolId"), genusId = r.GetUInt32("genusId"), actorClassId = r.GetUInt32("actorClassId"),
+                                currentJob = r.GetByte("currentJob"), combatDelay = r.GetUInt16("combatDelay"), combatDmgMult = r.GetFloat("combatDmgMult"),
+                                aggroType = r.GetByte("aggroType"), linkType = r.GetByte("linkType"),
+                                speed = r.GetByte("speed"), kindredId = r.GetUInt32("kindredId"), detection = r.GetUInt32("detection"),
+                                hpp = r.GetUInt32("hpp"), mpp = r.GetUInt32("mpp"), tpp = r.GetUInt32("tpp"), str = r.GetUInt32("str"),
+                                vit = r.GetUInt32("vit"), dex = r.GetUInt32("dex"), intel = r.GetUInt32("int"), mnd = r.GetUInt32("mnd"),
+                                pie = r.GetUInt32("pie"), att = r.GetUInt32("att"), acc = r.GetUInt32("acc"), def = r.GetUInt32("def"),
+                                eva = r.GetUInt32("eva"), dropListId = r.GetUInt32("dropListId"), scriptName = r.GetString("scriptName"),
+                            };
+                        }
+                    }
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error(e.ToString());
+                }
+            }
+            lock (leveMobTemplates)
+                leveMobTemplates[poolId] = t;
+            return t;
+        }
+
+        // A leve monster from its pool alone (no spawn location row), at the given level and without
+        // respawn. The caller adds it to the area.
+        public BattleNpc CreateLeveBattleNpc(uint poolId, Area area, int actorNumber, float x, float y, float z, float rot, int level)
+        {
+            LeveMobTemplate t = GetLeveMobTemplate(poolId);
+            if (t == null)
+            {
+                Program.Log.Error("Leve mob pool {0} not found (seed_leve_02_mobs.sql applied?).", poolId);
+                return null;
+            }
+            ActorClass actorClass = GetActorClass(t.actorClassId);
+            if (actorClass == null)
+            {
+                Program.Log.Error("Leve mob pool {0}: actor class {1} has no classPath loaded (restart after seeding).", poolId, t.actorClassId);
+                return null;
+            }
+
+            var bnpc = new BattleNpc(actorNumber, actorClass, t.scriptName ?? "", area, x, y, z, rot, 0, 0, "");
+            bnpc.poolId = t.poolId;
+            bnpc.genusId = t.genusId;
+            battleNpcPoolMods.TryGetValue(bnpc.poolId, out bnpc.poolMods);
+            battleNpcGenusMods.TryGetValue(bnpc.genusId, out bnpc.genusMods);
+
+            bnpc.SetMod((uint)Modifier.MovementSpeed, t.speed);
+            bnpc.neutral = t.aggroType == 0;
+            bnpc.linkType = t.linkType;
+            bnpc.SetDetectionType(t.detection);
+            bnpc.kindredType = (KindredType)t.kindredId;
+            bnpc.npcSpawnType = NpcSpawnType.Normal;
+            bnpc.charaWork.parameterSave.state_mainSkill[0] = t.currentJob;
+            bnpc.charaWork.parameterSave.state_mainSkillLevel = (short)Math.Max(1, Math.Min(99, level));
+            bnpc.factionId = Meteor.Map.AI.Factions.Monster;
+
+            bnpc.SetMod((uint)Modifier.Hp, 0);
+            bnpc.SetMod((uint)Modifier.CombatDmgMult, t.combatDmgMult);
+            bnpc.SetMod((uint)Modifier.HpPercent, t.hpp);
+            bnpc.SetMod((uint)Modifier.MpPercent, t.mpp);
+            bnpc.SetMod((uint)Modifier.TpPercent, t.tpp);
+            bnpc.SetMod((uint)Modifier.Strength, t.str);
+            bnpc.SetMod((uint)Modifier.Vitality, t.vit);
+            bnpc.SetMod((uint)Modifier.Dexterity, t.dex);
+            bnpc.SetMod((uint)Modifier.Intelligence, t.intel);
+            bnpc.SetMod((uint)Modifier.Mind, t.mnd);
+            bnpc.SetMod((uint)Modifier.Piety, t.pie);
+            bnpc.SetMod((uint)Modifier.Attack, t.att);
+            bnpc.SetMod((uint)Modifier.Accuracy, t.acc);
+            bnpc.SetMod((uint)Modifier.Defense, t.def);
+            bnpc.SetMod((uint)Modifier.Evasion, t.eva);
+            if (t.combatDelay > 0)
+                bnpc.SetMod((uint)Modifier.Delay, t.combatDelay);
+            foreach (var mods in new[] { bnpc.poolMods, bnpc.genusMods })
+            {
+                if (mods == null)
+                    continue;
+                foreach (var a in mods.mobModList)
+                    bnpc.SetMobMod(a.Key, (long)a.Value.value);
+                foreach (var a in mods.modList)
+                    bnpc.SetMod(a.Key, (long)a.Value.value);
+            }
+
+            bnpc.dropListId = t.dropListId;
+            bnpc.SetRespawnTime(0);
+            bnpc.CalculateBaseStats();
+            bnpc.RecalculateStats();
+            return bnpc;
+        }
+        #endregion
+
         public void LoadBattleNpcModifiers(string tableName, string primaryKey, Dictionary<uint, ModifierList> list)
         {
             using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
@@ -811,127 +1069,149 @@ namespace Meteor.Map
             }
         }
 
-        //Moves the actor to the new zone if exists. No packets are sent nor position changed. Merged zone is removed.
-        public void DoSeamlessZoneChange(Player player, uint destinationZoneId)
+        #region Seamless boundaries
+        // Zones that share one region map are joined by corridors in server_seamless_zonechange_bounds.
+        // Near the seam the other zone is merged in (player.zone2: its actors spawn for the player and
+        // see it); crossing moves the player there server side. The client keeps its map loaded and
+        // sees no zone change; only music and weather follow.
+
+        public bool DoSeamlessZoneChange(Player player, uint destinationZoneId)
         {
-            Area oldZone;
+            Zone newZone = GetZone(destinationZoneId);
+            if (newZone == null || player.CurrentArea == newZone)
+                return false;
 
-            if (player.CurrentArea != null)
-            {
-                oldZone = player.CurrentArea;
-                oldZone.RemoveActorFromZone(player);
-            }
+            Area oldZone = player.CurrentArea;
 
-            //Add player to new zone and update
-            Area newZone = GetArea(destinationZoneId);
-
-            //This server does not contain that zoneId
-            if (newZone == null)
-                return;
-
-            newZone.AddActorToZone(player);
-
-            player.CurrentArea = newZone;
-
-            player.zone2 = null;
+            // The zone just left stays merged until the next move decides, so the instance update
+            // right after this doesn't despawn its actors only to spawn them again.
+            Area keep = oldZone is Zone && oldZone.RegionId == newZone.RegionId ? oldZone : null;
+            MoveAcrossSeam(player, newZone, keep);
 
             player.SendSeamlessZoneInPackets();
+            Database.SavePlayerPosition(player);
 
-            player.SendMessage(0x20, "", "Doing Seamless Zone Change");
+            Program.Log.Debug("[seamless] {0}: zone {1} -> {2} at ({3:0.0}, {4:0.0})", player.DisplayName,
+                oldZone == null ? 0 : oldZone.ZoneId, destinationZoneId, player.positionX, player.positionZ);
 
             LuaEngine.GetInstance().CallLuaFunction(player, newZone, "onZoneIn", true);
+            return true;
         }
 
-        //Adds a second zone to pull actors from. Used for an improved seamless zone change.
-        public void MergeZones(Player player, uint mergedZoneId)
+        public bool MergeZones(Player player, uint mergedZoneId)
         {
-            //Add player to new zone and update
-            Area mergedZone = GetArea(mergedZoneId);
-
-            //This server does not contain that zoneId
+            Zone mergedZone = GetZone(mergedZoneId);
             if (mergedZone == null)
-                return;
+                return false;
 
-            mergedZone.AddActorToZone(player);
+            if (player.CurrentArea == mergedZone)
+                return ClearMergedZone(player);
 
+            if (player.zone2 == mergedZone)
+                return false;
+
+            ClearMergedZone(player);
+
+            // No onZoneIn: the player is only looking into the zone; the zone change calls it on arrival.
+            mergedZone.AddMergedActor(player);
             player.zone2 = mergedZone;
 
-            player.SendMessage(0x20, "", "Merging Zones");
-
-            LuaEngine.GetInstance().CallLuaFunction(player, mergedZone, "onZoneIn", true);
+            Program.Log.Debug("[seamless] {0}: merged zone {1} into {2}", player.DisplayName, mergedZoneId, player.CurrentArea.ZoneId);
+            return true;
         }
 
-        //Checks all seamless bounding boxes in region to see if player needs to merge or zonechange
-        public void SeamlessCheck(Player player)
+        public bool ClearMergedZone(Player player)
         {
-            //Check if you are in a seamless bounding box
-            //WorldMaster.DoSeamlessCheck(this) -- Return 
+            Area merged = player.zone2;
+            if (merged == null)
+                return false;
 
-            /*
-             * Find what bounding box in region I am in
-             * ->If none, ignore
-             * ->If zone box && is my zone, ignore
-             * ->If zone box && is not my zone, DoSeamlessZoneChange
-             * ->If merge box, MergeZones
-             */
+            player.zone2 = null;
+            if (merged != player.CurrentArea)
+                merged.RemoveMergedActor(player);
+            return true;
+        }
 
-            if (player.CurrentArea == null)
-                return;
+        private bool CanRunSeamlessCheck(Player player)
+        {
+            if (player == null || player.CurrentArea == null || player.playerSession == null)
+                return false;
+            if (player.playerSession.isUpdatesLocked || player.IsInZoneChange())
+                return false;
+            if (player.currentContentGroup != null || player.CurrentArea is PrivateArea)
+                return false;
+            return true;
+        }
 
-            uint regionId = player.CurrentArea.RegionId;
+        // Runs on the zone thread after a movement, with the segment just walked, and once standing
+        // still after each zone-in. Returns true if the zone or merged zone changed.
+        public bool SeamlessCheck(Player player, float fromX, float fromZ)
+        {
+            if (seamlessMap == null || !CanRunSeamlessCheck(player))
+                return false;
 
-            if (!seamlessBoundryList.ContainsKey(regionId))
-                return;
+            uint mergedId = player.zone2 == null ? 0 : player.zone2.ZoneId;
+            SeamlessDecision decision = seamlessMap.Decide(player.CurrentArea.RegionId, player.CurrentArea.ZoneId, mergedId,
+                fromX, fromZ, player.positionX, player.positionY, player.positionZ);
 
-            foreach (SeamlessBoundry bounds in seamlessBoundryList[regionId])
+            switch (decision.action)
             {
-                uint zoneId = player.CurrentArea.ZoneId;
-                uint zoneId2 = player.zone2.ZoneId;
-
-                if (CheckPosInBounds(player.positionX, player.positionZ, bounds.zone1_x1, bounds.zone1_y1, bounds.zone1_x2, bounds.zone1_y2))
+                case SeamlessAction.ChangeZone:
                 {
-                    if (zoneId == bounds.zoneId1 && zoneId2 == 0)
-                        return;
-
-                    DoSeamlessZoneChange(player, bounds.zoneId1);
+                    Zone destinationZone = GetZone(decision.zoneId);
+                    if (destinationZone == null)
+                        return false;
+                    if (player.GetMountState() != 0 && !destinationZone.canRideChocobo)
+                        return RefuseMountedSeamlessTransition(player, fromX, fromZ);
+                    Program.Log.Debug("[seamless] {0}: {1} says ({2:0.0}, {3:0.0}) is zone {4}", player.DisplayName,
+                        decision.reason, player.positionX, player.positionZ, decision.zoneId);
+                    return DoSeamlessZoneChange(player, decision.zoneId);
                 }
-                else if (CheckPosInBounds(player.positionX, player.positionZ, bounds.zone2_x1, bounds.zone2_y1, bounds.zone2_x2, bounds.zone2_y2))
-                {
-                    if (zoneId == bounds.zoneId2 && zoneId2 == 0)
-                        return;
-
-                    DoSeamlessZoneChange(player, bounds.zoneId2);
-                }
-                else if (CheckPosInBounds(player.positionX, player.positionZ, bounds.merge_x1, bounds.merge_y1, bounds.merge_x2, bounds.merge_y2))
-                {
-                    uint merged;
-                    if (zoneId == bounds.zoneId1)
-                        merged = bounds.zoneId2;
-                    else
-                        merged = bounds.zoneId1;
-
-                    //Already merged
-                    if (zoneId2 == merged)
-                        return;
-
-                    MergeZones(player, merged);
-                }
+                case SeamlessAction.Merge:
+                    return MergeZones(player, decision.zoneId);
+                case SeamlessAction.ClearMerge:
+                    return ClearMergedZone(player);
+                default:
+                    return false;
             }
         }
 
-        public bool CheckPosInBounds(float x, float y, float x1, float y1, float x2, float y2)
+        // Mounted into a zone that doesn't allow chocobos (the cities): put the player back where the
+        // movement started.
+        private bool RefuseMountedSeamlessTransition(Player player, float safeX, float safeZ)
         {
-            bool xIsGood = false;
-            bool yIsGood = false;
+            float safeY = player.oldPositionY;
+            if (float.IsNaN(safeY) || float.IsInfinity(safeY))
+                return false;
 
-            if ((x1 < x && x < x2) || (x1 > x && x > x2))
-                xIsGood = true;
-
-            if ((y1 < y && y < y2) || (y1 > y && y > y2))
-                yIsGood = true;
-
-            return xIsGood && yIsGood;
+            player.ClearPositionUpdates();
+            player.positionX = safeX;
+            player.positionY = safeY;
+            player.positionZ = safeZ;
+            player.CurrentArea.UpdateActorPosition(player);
+            player.QueuePacket(MoveActorToPositionPacket.BuildPacket(player.Id, safeX, safeY, safeZ, player.rotation, player.moveState));
+            ClearMergedZone(player);
+            return true;
         }
+
+        private static void MoveAcrossSeam(Actor actor, Area destination, Area keepMerged)
+        {
+            Area old = actor.CurrentArea;
+            var plan = SeamCrossing<Area>.Plan(old, actor.zone2, destination, keepMerged);
+
+            // Removals first, while actor.gridCellX/Y still names the cell they filed it in.
+            if (plan.dropMerged != null)
+                plan.dropMerged.RemoveMergedActor(actor);
+            if (plan.removeFromOld)
+                old.RemoveActorFromZone(actor);
+
+            destination.AddActorToZone(actor, false);
+            actor.CurrentArea = destination;
+            actor.zone2 = plan.merged;
+            if (plan.addMerged != null)
+                plan.addMerged.AddMergedActor(actor);
+        }
+        #endregion
 
         //Moves actor to new zone, and sends packets to spawn at the given coords.
         public void DoZoneChange(Player player, uint destinationZoneId, string destinationPrivateArea, int destinationPrivateAreaType, byte spawnType, float spawnX, float spawnY, float spawnZ, float spawnRotation)
@@ -954,6 +1234,7 @@ namespace Meteor.Map
             //Remove player from currentZone if transfer else it's login
             if (player.CurrentArea != null)
             {
+                ClearMergedZone(player);
                 oldArea.RemoveActorFromZone(player);
             }
             newArea.AddActorToZone(player);
@@ -1003,6 +1284,7 @@ namespace Meteor.Map
             if (player.CurrentArea != null)
             {
                 player.playerSession.LockUpdates(true);
+                ClearMergedZone(player);
                 player.CurrentArea.RemoveActorFromZone(player);                
                 player.CurrentArea.AddActorToZone(player);
 
@@ -1050,6 +1332,7 @@ namespace Meteor.Map
             if (player.CurrentArea != null)
             {
                 player.playerSession.LockUpdates(true);
+                ClearMergedZone(player);
                 player.CurrentArea.RemoveActorFromZone(player);
                 player.CurrentArea.AddActorToZone(player);
 
@@ -1089,17 +1372,19 @@ namespace Meteor.Map
             //Remove player from currentZone if transfer else it's login
             if (player.CurrentArea != null)
             {
+                ClearMergedZone(player);
                 oldArea.RemoveActorFromZone(player);
             }
 
-            contentArea.AddActorToZone(player);
-
-            //Update player actor's properties
-            player.CurrentArea = contentArea;
+            //Position first so AddActorToZone files the player in the destination grid cell.
             player.positionX = spawnX;
             player.positionY = spawnY;
             player.positionZ = spawnZ;
             player.rotation = spawnRotation;
+            contentArea.AddActorToZone(player);
+
+            //Update player actor's properties
+            player.CurrentArea = contentArea;
 
             //Send "You have entered an instance" if it's a Private Area
             player.SendGameMessage(GetActor(), 34108, 0x20);
@@ -1917,7 +2202,15 @@ namespace Meteor.Map
                 Meteor.Map.Content.ContentManager.BeginTick();
                 foreach (Zone zone in zoneList.Values)
                 {
-                    zone.Update(Program.Tick);
+                    // An uncaught error on this timer thread ends the process.
+                    try
+                    {
+                        zone.Update(Program.Tick);
+                    }
+                    catch (Exception e)
+                    {
+                        Program.Log.Error("Zone {0} update failed: {1}", zone.ZoneName, e);
+                    }
                 }
                 Meteor.Map.Content.ContentManager.EndTick();
                 Program.LastTick = Program.Tick;
@@ -2075,6 +2368,54 @@ namespace Meteor.Map
             return statusEffectList.TryGetValue(id, out statusEffect) ? new StatusEffect(null, statusEffect) : null;
         }
 
+        private Dictionary<uint, DropList> battleNpcDropLists = new Dictionary<uint, DropList>();
+
+        // Monster loot tables (server_battlenpc_drop_list), keyed by the group's dropListId.
+        public void LoadBattleNpcDropLists()
+        {
+            var lists = new Dictionary<uint, DropList>();
+            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    var cmd = new MySqlCommand("SELECT dropListId, groupId, groupRate, itemId, rate, minQty, maxQty, hqRate, quality, requiredPart FROM server_battlenpc_drop_list ORDER BY dropListId, groupId", conn);
+                    using (MySqlDataReader reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            uint listId = reader.GetUInt32(0);
+                            if (!lists.TryGetValue(listId, out var list))
+                                lists[listId] = list = new DropList();
+                            list.entries.Add(new DropEntry
+                            {
+                                groupId = reader.GetByte(1),
+                                groupRate = reader.GetUInt16(2),
+                                itemId = reader.GetUInt32(3),
+                                rate = reader.GetUInt16(4),
+                                minQty = reader.GetUInt32(5),
+                                maxQty = reader.GetUInt32(6),
+                                hqRate = reader.GetUInt16(7),
+                                quality = reader.GetByte(8),
+                                requiredPart = reader.GetByte(9),
+                            });
+                        }
+                    }
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error("Drop lists not loaded (apply Data/Sql/Seed/seed_drop_01_lists.sql and seed_drop_02_part_gates.sql): {0}", e.Message);
+                }
+            }
+            battleNpcDropLists = lists;
+            Program.Log.Info("Loaded {0} monster drop lists ({1} entries).", lists.Count, lists.Values.Sum(l => l.entries.Count));
+        }
+
+        public DropList GetDropList(uint dropListId)
+        {
+            return dropListId != 0 && battleNpcDropLists.TryGetValue(dropListId, out var list) ? list : null;
+        }
+
         public void LoadBattleCommands()
         {
             Database.LoadGlobalBattleCommandList(battleCommandList, battleCommandIdByLevel);
@@ -2089,6 +2430,11 @@ namespace Meteor.Map
         {
             BattleCommand battleCommand;
             return battleCommandList.TryGetValue((ushort)id, out battleCommand) ? battleCommand.Clone() : null;
+        }
+
+        public IEnumerable<BattleCommand> GetAllBattleCommands()
+        {
+            return battleCommandList.Values;
         }
 
         public List<ushort> GetBattleCommandIdByLevel(byte classId, short level)

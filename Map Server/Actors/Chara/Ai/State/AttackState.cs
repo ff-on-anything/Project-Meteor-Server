@@ -44,7 +44,8 @@ namespace Meteor.Map.actors.chara.ai.state
 
             owner.ChangeState(SetActorStatePacket.MAIN_STATE_ACTIVE);
             ChangeTarget(target);
-            attackTime = startTime;
+            // The first swing waits most of a weapon delay, so the client plays the draw before the hit.
+            attackTime = startTime.AddMilliseconds(owner.GetAttackDelayMs() * 0.75);
             owner.aiContainer.mover?.Stop();
         }
 
@@ -150,10 +151,23 @@ namespace Meteor.Map.actors.chara.ai.state
             if (owner is Player || owner is Ally)
                 anim = (25 << 24 | 1 << 12);
 
+            if (owner is BattleNpc swinger && owner.Brain != null && swinger.PickAutoAttack(owner.Brain.Rng) is BattleNpc.AutoAttackEntry own)
+            {
+                attackCommand.id = own.commandId;
+                anim = own.animation;
+                attackCommand.basePotency = own.potency;
+            }
+
             attackCommand.battleAnimation = anim;
 
             if (owner.CanUse(target, attackCommand))
             {
+                // A paralyzed swing doesn't happen, but the swing timer still resets.
+                if (owner.RollParalysis())
+                {
+                    owner.SendParalyzedResult(attackCommand.id, false);
+                    return;
+                }
                 attackCommand.targetFind.FindWithinArea(target, attackCommand.validTarget, attackCommand.aoeTarget);
                 owner.DoBattleCommand(attackCommand, "autoattack");
             }
@@ -229,8 +243,7 @@ namespace Meteor.Map.actors.chara.ai.state
                 return "target";
             }
             // todo: use a mod for melee range
-            else if (Utils.XZDistance(owner.positionX, owner.positionZ, target.positionX, target.positionZ) > owner.GetAttackRange()
-                || Math.Abs(owner.positionY - target.positionY) > HEIGHT_LIMIT)
+            else if (owner.CheckRange(target, owner.GetAttackRange(), 0, HEIGHT_LIMIT * 2) != 0)
             {
                 if (owner is Player && (GameClock.Now - lastRangeMessage).TotalSeconds >= RANGE_MESSAGE_SECONDS)
                 {
@@ -239,6 +252,16 @@ namespace Meteor.Map.actors.chara.ai.state
                     ((Player)owner).SendGameMessage(Server.GetWorldManager().GetActor(), 32537, 0x20);
                 }
                 return "range";
+            }
+            else if (owner is Player && !owner.FacesTarget(target))
+            {
+                // Retail's text for an auto-attack refused for facing (no "face your target" text exists).
+                if ((GameClock.Now - lastRangeMessage).TotalSeconds >= RANGE_MESSAGE_SECONDS)
+                {
+                    lastRangeMessage = GameClock.Now;
+                    ((Player)owner).SendGameMessage(Server.GetWorldManager().GetActor(), 32537, 0x20);
+                }
+                return "facing";
             }
             return null;
         }

@@ -1,27 +1,20 @@
+require("Global")
+
 --[[
-
-LogoutCommand Script
-
-Functions:
-
-eventConfirm()
-eventCountDown()
-eventLogoutFade()
-
+Logout menu: 1 quits the game, 2 logs out. The client also has
+eventCountDown and eventLogoutFade, which the server doesn't use.
 --]]
-
-require ("Global")
 
 function onEventStarted(player, command, eventType, eventName)
 
-	choice = callClientFunction(player, "delegateCommand", command, "eventConfirm");	
+	local choice = callClientFunction(player, "delegateCommand", command, "eventConfirm")
 
-	if (choice == 1) then
-		player:QuitGame();
-	elseif (choice == 2) then
-		player:Logout();
+	if choice == 1 then
+		player:QuitGame()
+	elseif choice == 2 then
+		player:Logout()
 	end
-	
-	player:EndEvent();
-	
+
+	player:EndEvent()
+
 end

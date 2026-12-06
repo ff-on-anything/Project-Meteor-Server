@@ -31,7 +31,7 @@ namespace  Meteor.Map.packets.send.actor
         public const ushort OPCODE = 0x00CF;
         public const uint PACKET_SIZE = 0x50;
 
-        public static SubPacket BuildPacket(uint sourceActorId, float x, float y, float z, float rot, ushort moveState)
+        public static SubPacket BuildPacket(uint sourceActorId, float x, float y, float z, float rot, ushort moveState, float hover = 0f)
         {
             byte[] data = new byte[PACKET_SIZE - 0x20];
 
@@ -39,12 +39,17 @@ namespace  Meteor.Map.packets.send.actor
             {
                 using (BinaryWriter binWriter = new BinaryWriter(mem))
                 {
-                    binWriter.BaseStream.Seek(0x8, SeekOrigin.Begin);
+                    // Unix time in seconds, the clock the client stamps its own position updates with.
+                    // Left at 0, the client turns npcs but never moves them.
+                    binWriter.Write((UInt64)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                     binWriter.Write((Single)x);
                     binWriter.Write((Single)y);
                     binWriter.Write((Single)z);
                     binWriter.Write((Single)rot);
                     binWriter.Write((ushort)moveState);
+                    // +0x20 vec3: the client reads only y, the height it floats the model above the ground
+                    binWriter.BaseStream.Seek(0x24, SeekOrigin.Begin);
+                    binWriter.Write((Single)hover);
                 }
             }
 

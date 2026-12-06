@@ -1,20 +1,25 @@
-require("Magic");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Lightning damage. Starts the Thundara combo.
+--]]
+
+local params = {
+	magnitude = 1050,
+	stats = { [Modifier.Intelligence] = 0.5 },
+	status = "none",
+}
 
 function onMagicPrepare(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onMagicStart(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	actions.attackSpell(caster, target, skill, action, actionContainer, params)
+end

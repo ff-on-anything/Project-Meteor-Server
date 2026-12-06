@@ -35,6 +35,10 @@ using Meteor.Map.actors.chara.ai.utils;
 using Meteor.Map.actors.group;
 using Meteor.Map.Actors.Chara;
 using Meteor.Map.actors.director;
+using Meteor.Map.DataObjects;
+using Meteor.Map.actors.chara.player;
+using Meteor.Map.actors.director;
+using Meteor.Map.Scripting;
 
 namespace Meteor.Map.Actors
 {
@@ -76,6 +80,9 @@ namespace Meteor.Map.Actors
         protected uint spawnDistance;
         protected uint bnpcId;
         public Character lastAttacker;
+        // Set for leve monsters: only that leve's participants can engage it or be aggroed by it, and
+        // its death is reported to the director.
+        public GuildleveDirector leveDirector;
 
         public uint dropListId;
 
@@ -84,10 +91,76 @@ namespace Meteor.Map.Actors
         public ModifierList genusMods;
         public ModifierList spawnMods;
 
+        // Killing it gives no EXP or EXP chain; quest kill credit still counts.
+        public bool noExp;
+
+        public class AutoAttackEntry
+        {
+            public ushort commandId;
+            public uint animation;
+            public ushort potency;
+            public int weight;
+        }
+
+        // A monster's own swings, picked by weight each swing; empty means the generic one. Retail
+        // monsters swing with their own command ids and motions (Ifrit's 23003, 23005 and 23360).
+        public readonly List<AutoAttackEntry> autoAttacks = new List<AutoAttackEntry>();
+
+        public void AddAutoAttack(int commandId, long animation, int potency, int weight)
+        {
+            autoAttacks.Add(new AutoAttackEntry { commandId = (ushort)commandId, animation = (uint)animation,
+                potency = (ushort)Math.Max(1, potency), weight = Math.Max(1, weight) });
+        }
+
+        public void ClearAutoAttacks() => autoAttacks.Clear();
+
+        public AutoAttackEntry PickAutoAttack(SeededRandom rng)
+        {
+            if (autoAttacks.Count == 0)
+                return null;
+            int roll = rng.Int(1, autoAttacks.Sum(a => a.weight)) - 1;
+            foreach (AutoAttackEntry a in autoAttacks)
+            {
+                if (roll < a.weight)
+                    return a;
+                roll -= a.weight;
+            }
+            return autoAttacks[autoAttacks.Count - 1];
+        }
+
         protected Dictionary<MobModifier, Int64> mobModifiers = new Dictionary<MobModifier, Int64>();
 
         private MonsterParty monsterParty;
         private bool attached;
+
+        // Hover per monster family (classPath folder, lowercase). Each spawn rolls the family's
+        // base +/- 0.2 in 0.1 steps, so a pack of flyers doesn't float at one height.
+        public static Dictionary<string, float> FamilyHoverHeight = new Dictionary<string, float>
+        {
+            ["bat"] = 1.5f,
+            ["moogle"] = 0.5f,
+            ["bomb"] = 1.5f,
+            ["petitghost"] = 1.5f,
+            ["firefly"] = 1.3f,
+            ["jellyfish"] = 1.0f,
+            ["fly"] = 0.6f,
+        };
+
+        private float? hoverHeight;
+
+        public override float HoverHeight => hoverHeight ??= RollHoverHeight();
+
+        private float RollHoverHeight()
+        {
+            if (string.IsNullOrEmpty(classPath))
+                return 0f;
+            // "", "chara", "npc", "monster", "<family>", "<Class>"
+            string[] parts = classPath.Split('/');
+            if (parts.Length < 6 || !parts[3].Equals("monster", StringComparison.OrdinalIgnoreCase)
+                || !FamilyHoverHeight.TryGetValue(parts[4].ToLowerInvariant(), out float h))
+                return 0f;
+            return (float)Math.Round(h + 0.1f * Dice.Shared.Next(-2, 3), 1);
+        }
 
         // Which kind profile (Ai/Kinds/<Kind>.lua) the brain starts from.
         public virtual string Kind => "BattleNpc";
@@ -131,6 +204,8 @@ namespace Meteor.Map.Actors
                 subpackets.AddRange(GetEventConditionPackets());
                 subpackets.Add(CreateSpeedPacket());
                 subpackets.Add(CreateSpawnPositonPacket(0x0));
+                // 0x00CF must follow 0x00CE: the client locks movement and rotation until it sees one.
+                subpackets.Add(CreatePositionUpdatePacket());
 
                 subpackets.Add(CreateAppearancePacket());
 
@@ -158,6 +233,12 @@ namespace Meteor.Map.Actors
         }
 
         #region Claim (nameplate colour)
+
+        // Story allies keep 0 (Actor.StateSubByte).
+        public override uint StateSubByte()
+        {
+            return this is Ally ? 0u : 3u;
+        }
 
         public bool HasMonsterParty()
         {
@@ -437,16 +518,29 @@ namespace Meteor.Map.Actors
             Brain?.Attach(profile, overrides);
         }
 
+        private short sentMainSkill = -1, sentMainSkillLevel = -1;
+
         public override void PostUpdate(DateTime tick, List<SubPacket> packets = null)
         {
             // todo: should probably add another flag for battleTemp since all this uses reflection
             packets = new List<SubPacket>();
-            if ((updateFlags & ActorUpdateFlags.HpTpMp) != 0)
+            // Never on a corpse, and class/level only when they change: a class/level update after the KO
+            // made the client re-apply the actor and stand it back up. Retail sends only HP and hate then.
+            if ((updateFlags & ActorUpdateFlags.HpTpMp) != 0 && !IsDead())
             {
-                var propPacketUtil = new ActorPropertyPacketUtil("charaWork/stateAtQuicklyForAll", this);
-                propPacketUtil.AddProperty("charaWork.parameterSave.state_mainSkill[0]");
-                propPacketUtil.AddProperty("charaWork.parameterSave.state_mainSkillLevel");
+                short mainSkill = charaWork.parameterSave.state_mainSkill[0];
+                short level = charaWork.parameterSave.state_mainSkillLevel;
+                if (mainSkill != sentMainSkill || level != sentMainSkillLevel)
+                {
+                    var statePacketUtil = new ActorPropertyPacketUtil("charaWork/stateForAll", this);
+                    statePacketUtil.AddProperty("charaWork.parameterSave.state_mainSkill[0]");
+                    statePacketUtil.AddProperty("charaWork.parameterSave.state_mainSkillLevel");
+                    packets.AddRange(statePacketUtil.Done());
+                    sentMainSkill = mainSkill;
+                    sentMainSkillLevel = level;
+                }
 
+                var propPacketUtil = new ActorPropertyPacketUtil("charaWork/stateAtQuicklyForAll", this);
                 propPacketUtil.AddProperty("charaWork.battleTemp.castGauge_speed[0]");
                 propPacketUtil.AddProperty("charaWork.battleTemp.castGauge_speed[1]");
                 packets.AddRange(propPacketUtil.Done());
@@ -522,15 +616,18 @@ namespace Meteor.Map.Actors
 
         public void ForceRespawn()
         {
+            hoverHeight = null;
             base.Spawn(Program.Tick);
 
             this.isMovingToSpawn = false;
             this.hateContainer.ClearHate();
+            SetMobMod((uint)MobModifier.LinkCount, 0);
             if (monsterParty != null)
                 monsterParty.occupancyGroupId = 0;
             npcWork.hateType = NpcWork.HATE_TYPE_UNCLAIMED;
             SendRespawnPackets();
             RecalculateStats();
+            PartBreak.Reset(this);
 
             OnSpawn();
             if (attached)
@@ -565,8 +662,9 @@ namespace Meteor.Map.Actors
                         actionContainer.AddEXPAction(new CommandResult(Id, 30108, 0));
 
                     List<Player> expMembers = BattleUtils.GetExpEligibleMembers((Player)lastAttacker, this);
-                    foreach (Player member in expMembers)
-                        BattleUtils.AddBattleBonusEXP(member, this, actionContainer, expMembers.Count);
+                    if (!noExp)
+                        foreach (Player member in expMembers)
+                            BattleUtils.AddBattleBonusEXP(member, this, actionContainer, expMembers.Count);
 
                     HashSet<Player> credited = new HashSet<Player>(expMembers) { (Player)lastAttacker };
                     foreach (Player member in credited)
@@ -575,6 +673,13 @@ namespace Meteor.Map.Actors
                         catch (Exception e) { Program.Log.Error("Quest kill hook failed: {0}", e); }
                     }
                 }
+
+                // Loot goes to the claiming party, so read the claim before it is released. A kill that
+                // never went through hate (a script, a DoT from an unlisted source) uses the killer's party.
+                ulong lootGroupId = GetClaimPartyGroupId();
+                if (lootGroupId == 0 && lastAttacker != null)
+                    lootGroupId = GetClaimPartyGroupId(lastAttacker);
+                DistributeLoot(lootGroupId);
 
                 if (actionContainer != null)
                     enmityClearPending = true;
@@ -586,7 +691,32 @@ namespace Meteor.Map.Actors
                 if (positionUpdates != null)
                     positionUpdates.Clear();
 
+                // Retail's monster KO: the sub-state again, then a result from the killer on the dying
+                // actor (anim 0x7C000062, no text), then the death 0x0134 (DeathState), then the killing blow.
+                if (CurrentArea != null)
+                {
+                    CurrentArea.BroadcastPacketAroundActor(this, CreateSubStatePacket());
+                    if (lastAttacker != null && lastAttacker.IsAlive())
+                        CurrentArea.BroadcastPacketAroundActor(this, CommandResultX01Packet.BuildPacket(lastAttacker.Id, 0x7C000062, 0, new CommandResult(Id, 0, 0)));
+                }
+                // After loot and EXP, so the leve's completion sees them.
+                if (leveDirector != null)
+                {
+                    try { leveDirector.OnLeveMobDeath(this, lastAttacker); }
+                    catch (Exception e) { Program.Log.Error("Leve mob death hook failed: {0}", e); }
+                }
+
                 aiContainer.InternalDie(tick, despawnTime);
+                // With no killing blow to apply the death 0x0134 (a script kill, a DoT), a silent result on
+                // the corpse from each viewer drains the client's queue so it collapses.
+                if (actionContainer == null && CurrentArea != null)
+                {
+                    foreach (Player p in CurrentArea.GetActorsAroundActor<Player>(this, 50))
+                    {
+                        if (p.playerSession != null)
+                            p.QueuePacket(CommandResultX01Packet.BuildPacket(p.Id, 0x7C000062, 0, new CommandResult(Id, 0, 0)));
+                    }
+                }
                 //this.ResetMoveSpeeds();
                 // todo: reset cooldowns
 
@@ -598,6 +728,75 @@ namespace Meteor.Map.Actors
                 Program.Log.Error(err);
                 //throw new Exception(err);
             }
+        }
+
+        public const float LOOT_RANGE = 50.0f;
+
+        // Personal loot: every member of the claiming party in range rolls the drop list. Unclaimed and
+        // ally kills drop nothing.
+        public void DistributeLoot(ulong claimGroupId)
+        {
+            if (claimGroupId == 0 || CurrentArea == null)
+                return;
+            DropList dropList = Server.GetWorldManager().GetDropList(dropListId);
+            if (dropList == null)
+                return;
+
+            foreach (Player player in CurrentArea.GetActorsAroundActor<Player>(this, (int)LOOT_RANGE))
+            {
+                if (GetClaimPartyGroupId(player) != claimGroupId)
+                    continue;
+                if (Utils.XZDistance(positionX, positionZ, player.positionX, player.positionZ) > LOOT_RANGE)
+                    continue;
+                foreach (DropResult drop in dropList.Roll(PartBreak.BrokenMask(this)))
+                    GiveLoot(player, drop);
+            }
+        }
+
+        public const ushort TEXT_LOOT_LIST_ADDED = 25033;   // "Your loot list now contains <qty> <item>."
+        public const ushort TEXT_CANNOT_CARRY = 25032;      // "You cannot carry any more items."
+        public const ushort TEXT_OBTAIN_GIL = 25031;        // "You obtain <n> gil."
+        public const ushort TEXT_OBTAIN = 25047;            // "You obtain <qty> <item>."
+
+        // Drops go to the player's loot list, where they take them from the item menu; gil goes straight
+        // to the purse. A solo player gets items straight in the bag and the loot list only catches what
+        // doesn't fit.
+        internal static void GiveLoot(Player player, DropResult drop)
+        {
+            ItemData itemData = Server.GetItemGamedata(drop.itemId);
+            if (itemData == null)
+                return;
+            Actor worldMaster = Server.GetWorldManager().GetActor();
+
+            if (drop.itemId == 1000001)
+            {
+                ItemPackage currency = player.GetItemPackage(ItemPackage.CURRENCY_CRYSTALS);
+                if (currency.AddItem(drop.itemId, drop.quantity, 1) == ItemPackage.ERROR_SUCCESS)
+                    player.SendGameMessage(worldMaster, TEXT_OBTAIN_GIL, 0x20, drop.quantity);
+                return;
+            }
+
+            // Rare items: one at a time, counting what is already waiting in the loot list.
+            ItemPackage loot = player.GetItemPackage(ItemPackage.LOOT);
+            if (itemData.isRare && (loot.HasItem(drop.itemId) || player.GetItemPackage(player.GetPackageForItem(drop.itemId)).HasItem(drop.itemId)))
+                return;
+
+            bool solo = !(player.currentParty is Party party) || party.members.Count <= 1;
+            if (solo)
+            {
+                ItemPackage bag = player.GetItemPackage(player.GetPackageForItem(drop.itemId));
+                if (bag != null && bag.AddItem(drop.itemId, drop.quantity, drop.quality) == ItemPackage.ERROR_SUCCESS)
+                {
+                    player.SendGameMessage(worldMaster, TEXT_OBTAIN, 0x20, drop.quantity, drop.itemId, (int)drop.quality);
+                    return;
+                }
+            }
+
+            int result = loot.AddItem(drop.itemId, drop.quantity, drop.quality);
+            if (result == ItemPackage.ERROR_SUCCESS)
+                player.SendGameMessage(worldMaster, TEXT_LOOT_LIST_ADDED, 0x20, player, drop.quantity, drop.itemId, (int)drop.quality);
+            else if (result == ItemPackage.ERROR_FULL)
+                player.SendGameMessage(worldMaster, TEXT_CANNOT_CARRY, 0x20);
         }
 
         public override void Despawn(DateTime tick)

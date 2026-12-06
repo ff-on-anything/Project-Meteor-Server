@@ -1,25 +1,17 @@
+require("Global")
+
 --[[
-
-PartyDisbandCommand Script
-
-Handles disbanding the party (same as PartyBreakupCommand).
-
-TextIds:
-
-30540 - You are not party leader
-
+Disbands the party (same as PartyBreakupCommand). Text 30540 tells a non-leader they can't.
 --]]
 
-require("Global");
-
 function onEventStarted(player, actor, eventType, eventName)
-	worldMaster = GetWorldMaster();
+	worldMaster = GetWorldMaster()
 
-	if (player:IsPartyLeader()) then
-		player:PartyDisband();
+	if player:IsPartyLeader() then
+		player:PartyDisband()
 	else
-		player:SendGameMessage(player, worldMaster, 30540, 0x20);
+		player:SendGameMessage(player, worldMaster, 30540, 0x20)
 	end
 
-	player:EndEvent();
+	player:EndEvent()
 end

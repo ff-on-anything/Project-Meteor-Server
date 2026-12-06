@@ -1,26 +1,25 @@
-require("Global");
-require("Ability");
+require("Global")
+require("Ability")
+require("Battle/Actions")
+
+--[[
+A charging attack that generates no enmity. It stuns only a target with no enmity toward the
+caster, checked before the hit since the hit itself puts the caster on the hate list.
+--]]
 
 function onAbilityPrepare(caster, target, ability)
-    return 0;
-end;
+	return 0
+end
 
 function onAbilityStart(caster, target, ability)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --chance to influct stun only when target has no enmity towards you
-    if not (target.hateContainer:HasHateForTarget(caster)) then
-        skill.statusChance = 0.50;
-    end
-
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	local fresh = not actions.hatesCaster(target, caster)
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, {
+		potency = 1.0,
+		enmityMult = 0,
+		status = fresh and "always" or "none",
+	})
+end

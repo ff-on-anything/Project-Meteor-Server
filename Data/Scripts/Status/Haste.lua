@@ -1,10 +1,19 @@
 require("Modifiers")
 
---Set magnitude to milliseconds that HF will reduce delay by
+--[[
+The magnitude multiplies the Delay modifier (auto-attack delay in ms), e.g. 0.8. A missing or
+non-positive magnitude does nothing rather than zeroing delay.
+--]]
 function onGain(owner, effect, actionContainer)
-    owner:MultiplyMod(modifiersGlobal.AttackDelay, effect:GetMagnitude());
-end;
+	local m = effect:GetMagnitude()
+	if m ~= nil and m > 0 then
+		owner:MultiplyMod(Modifier.Delay, m)
+	end
+end
 
 function onLose(owner, effect, actionContainer)
-    owner:DivideMod(modifiersGlobal.AttackDelay, effect:GetMagnitude());
-end;
+	local m = effect:GetMagnitude()
+	if m ~= nil and m > 0 then
+		owner:DivideMod(Modifier.Delay, m)
+	end
+end

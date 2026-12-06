@@ -1,13 +1,13 @@
 require("Modifiers")
 
 function onGain(owner, effect, actionContainer)
-    local speedModifier = 1.25;
+	local speedModifier = 1.25
 
-    owner:MultiplyMod(modifiersGlobal.MovementSpeed, speedModifier);
-end;
+	owner:MultiplyMod(Modifier.MovementSpeed, speedModifier)
+end
 
-function onLose(owner, effect, actionContainer)    
-    local speedModifier = 1.25;
+function onLose(owner, effect, actionContainer)
+	local speedModifier = 1.25
 
-    owner:DivideMod(modifiersGlobal.MovementSpeed, speedModifier);
-end;
+	owner:DivideMod(Modifier.MovementSpeed, speedModifier)
+end

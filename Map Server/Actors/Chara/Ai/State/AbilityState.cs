@@ -41,18 +41,18 @@ namespace Meteor.Map.actors.chara.ai.state
             this.target = (skill.mainTarget & ValidTarget.SelfOnly) != 0 ? owner : target;
 
             errorResult = new CommandResult(owner.Id, 32553, 0);
-            if (returnCode != 0)
+            // Players get the same recast, range and cost checks as weaponskills and spells.
+            if (returnCode == 0 && (!(owner is Player) || owner.CanUse(this.target, skill, errorResult)))
             {
-                errorResult = null;
-                interrupt = true;
-            }
-            else if (!owner.CanUse(this.target, skill, errorResult))
-            {
-                interrupt = true;
+                OnStart();
             }
             else
             {
-                OnStart();
+                // 32553 means CanUse set no reason; IsValidTarget already sent its own message.
+                if (owner is Player player && returnCode == 0 && errorResult.worldMasterTextId != 32553)
+                    player.SendGameMessage(Server.GetWorldManager().GetActor(), errorResult.worldMasterTextId, 0x20, (object)(int)skill.id);
+                errorResult = null;
+                interrupt = true;
             }
         }
 
@@ -77,8 +77,7 @@ namespace Meteor.Map.actors.chara.ai.state
                         // todo: modify spellSpeed based on modifiers and stuff
                         ((Player)owner).SendStartCastbar(skill.id, Utils.UnixTimeStampUTC(GameClock.Now.AddMilliseconds(castTime)));
                     }
-                    owner.GetSubState().chantId = 0xf0;
-                    owner.SubstateModified();
+                    SendChant(ChantFor(skill.castType, 0xF0));
                     //You ready [skill] (6F000002: BLM, 6F000003: WHM, 0x6F000008: BRD)
                     owner.DoBattleAction(skill.id, (uint)0x6F000000 | skill.castType, new CommandResult(target.Id, 30126, 1, 0, 1));
                 }
@@ -122,11 +121,23 @@ namespace Meteor.Map.actors.chara.ai.state
 
         public override void OnComplete()
         {
+            // A paralyzed command fails before it runs; no recast is spent.
+            if (owner.RollParalysis())
+            {
+                isCompleted = true;
+                errorResult = null;
+                SendChant(0);
+                owner.SendParalyzedResult(skill.id, !skill.IsInstantCast());
+                return;
+            }
+
             owner.LookAt(target);
             bool hitTarget = false;
 
             skill.targetFind.FindWithinArea(target, skill.validTarget, skill.aoeTarget);
             isCompleted = true;
+
+            SendChant(0);
 
             owner.DoBattleCommand(skill, "ability");
         }
@@ -165,8 +176,7 @@ namespace Meteor.Map.actors.chara.ai.state
 
         public override void Cleanup()
         {
-            owner.GetSubState().chantId = 0x0;
-            owner.SubstateModified();
+            SendChant(0);
             owner.aiContainer.UpdateLastActionTime(skill.animationDurationSeconds);
         }
     }

@@ -1,33 +1,27 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+From behind it may inflict a bleed (chance 0.9, tick 25); comboed from Savage Blade the tick is 38.
+Potency 1.8 for 3000 TP, x1.1 for the 1.22a damage raise.
+--]]
+
+local params = {
+	potency = 1.8 * 1.1,
+	status = "positional",
+	statusChance = 0.9,
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    skill.statusMagnitude = 25;--could probalby have a status magnitude value
-    return 0;
-end;
-
---Chance to increase defense when executed from behind the target
-function onPositional(caster, target, skill)
-    skill.statusChance = 0.90;
-end;
-
---Increases bleed damage
---Bleed damage seems like it's 25 with comboed being 38  (25 * 1.5 rounded up)
-function onCombo(caster, target, skill)
-    skill.statusMagnitude = 38;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	skill.statusMagnitude = actions.comboed(skill) and 38 or 25
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

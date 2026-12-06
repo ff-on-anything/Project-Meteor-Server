@@ -1,9 +1,9 @@
 require("Modifiers")
 
 function onGain(owner, effect, actionContainer)
-    owner:AddMod(modifiersGlobal.RegenDown, effect:GetMagnitude());
+	owner:AddMod(Modifier.RegenDown, effect:GetMagnitude())
 end
 
 function onLose(owner, effect, actionContainer)
-    owner:SubtractMod(modifiersGlobal.RegenDown, effect:GetMagnitude());
+	owner:SubtractMod(Modifier.RegenDown, effect:GetMagnitude())
 end

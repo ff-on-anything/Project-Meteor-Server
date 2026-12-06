@@ -1,26 +1,21 @@
+require("Global")
+
 --[[
-
-PopulaceCampMaster Script
-
-Functions:
-
-defTalk(player, favAetheryte1, favAetheryte2, favAetheryte3, playerLevel, ?) - The main and only function for this npc. If favAetheryte1 == 0, will not ask to remove others.
-
+Camp master: asks which aetheryte to favour. defTalk(player, fav1, fav2, fav3, playerLevel, ?) is
+its only client function; with fav1 == 0 it doesn't ask which favourite to drop.
 --]]
 
-require ("Global")
-
 function init(npc)
-	return false, false, 0, 0;	
+	return false, false, 0, 0
 end
 
 function onEventStarted(player, npc, triggerName)
-	
-	favLocation = callClientFunction(player, "defTalk", player, 0, 1280004, 1280005);
-	
+
+	local favLocation = callClientFunction(player, "defTalk", player, 0, 1280004, 1280005)
+
 	--if (hasThree) then
 		--Remove chosen
 	--end
-	
-	player:EndEvent();
+
+	player:EndEvent()
 end

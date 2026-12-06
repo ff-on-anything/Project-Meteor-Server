@@ -73,6 +73,11 @@ namespace Meteor.Map.Actors
         public float oldPositionX, oldPositionY, oldPositionZ, oldRotation;
         public ushort moveState, oldMoveState;
         public float[] moveSpeeds = new float[4];
+        // The area grid cell this actor is filed in (Area.UpdateActorPosition), -1 when none.
+        public int gridCellX = -1, gridCellY = -1;
+
+        private float lastSentX = float.NaN, lastSentY = float.NaN, lastSentZ = float.NaN, lastSentRot = float.NaN;
+        private ushort lastSentMoveState = ushort.MaxValue;
 
         public Area CurrentArea { set; get; }
         public bool IsZoneing { set; get; }
@@ -99,6 +104,13 @@ namespace Meteor.Map.Actors
         public Actor(uint actorId)
         {
             this.Id = actorId;
+
+            // Npcs and characters are built through this constructor. Without these defaults a
+            // database-spawned npc has all-zero speeds and never moves.
+            this.moveSpeeds[0] = SetActorSpeedPacket.DEFAULT_STOP;
+            this.moveSpeeds[1] = SetActorSpeedPacket.DEFAULT_WALK;
+            this.moveSpeeds[2] = SetActorSpeedPacket.DEFAULT_RUN;
+            this.moveSpeeds[3] = SetActorSpeedPacket.DEFAULT_ACTIVE;
             positionUpdates = new List<Vector3>();
         }
 
@@ -149,7 +161,9 @@ namespace Meteor.Map.Actors
 
         public SubPacket CreateNamePacket()
         {
-            return SetActorNamePacket.BuildPacket(Id, DisplayName != null ? 0 : LocalizedDisplayName, LocalizedDisplayName == 0xFFFFFFFF | LocalizedDisplayName == 0x0 | DisplayName != null ? DisplayName : "");
+            // An empty custom name means "use the name id": battle npcs load with "", and id 0 shows "???".
+            bool hasCustomName = !String.IsNullOrEmpty(DisplayName);
+            return SetActorNamePacket.BuildPacket(Id, hasCustomName ? 0 : LocalizedDisplayName, LocalizedDisplayName == 0xFFFFFFFF | LocalizedDisplayName == 0x0 | hasCustomName ? DisplayName ?? "" : "");
         }
 
         public SubPacket CreateSpeedPacket()
@@ -162,6 +176,11 @@ namespace Meteor.Map.Actors
             return CreateSpawnPositonPacket(null, spawnType);
         }
 
+        // Height the client floats this actor's model above the ground (flying monsters). Sent as the
+        // hover of 0x00CE/0x00CF and added to the wire y, since the client applies it only when its
+        // ground snap runs. positionY itself stays on the ground.
+        public virtual float HoverHeight => 0f;
+
         public SubPacket CreateSpawnPositonPacket(Player player, ushort spawnType)
         {
             //TODO: FIX THIS IF
@@ -173,10 +192,12 @@ namespace Meteor.Map.Actors
                 spawnPacket = SetActorPositionPacket.BuildPacket(Id, 0xFFFFFFFF, positionX, positionY, positionZ, rotation, spawnType, true);
             else
             {
-                if (this is Player)
-                    spawnPacket = SetActorPositionPacket.BuildPacket(Id, 0, positionX, positionY, positionZ, rotation, spawnType, false);
+                // The id field pins an actor in place on the client: npcs spawned with their own id
+                // ignore 0x00CF moves. Players and battle npcs, which walk around, use 0.
+                if (this is Player || this is BattleNpc)
+                    spawnPacket = SetActorPositionPacket.BuildPacket(Id, 0, positionX, positionY + HoverHeight, positionZ, rotation, spawnType, false, HoverHeight);
                 else
-                    spawnPacket = SetActorPositionPacket.BuildPacket(Id, Id, positionX, positionY, positionZ, rotation, spawnType, false);
+                    spawnPacket = SetActorPositionPacket.BuildPacket(Id, Id, positionX, positionY + HoverHeight, positionZ, rotation, spawnType, false, HoverHeight);
             }
 
             //return SetActorPositionPacket.BuildPacket(actorId, -211.895477f, 190.000000f, 29.651011f, 2.674819f, SetActorPositionPacket.SPAWNTYPE_PLAYERWAKE);
@@ -189,7 +210,7 @@ namespace Meteor.Map.Actors
         {
             SubPacket spawnPacket;
 
-            spawnPacket = SetActorPositionPacket.BuildPacket(Id, 0xFFFFFFFF, positionX, positionY, positionZ, rotation, spawnType, false);
+            spawnPacket = SetActorPositionPacket.BuildPacket(Id, 0xFFFFFFFF, positionX, positionY + HoverHeight, positionZ, rotation, spawnType, false, HoverHeight);
 
             //return SetActorPositionPacket.BuildPacket(actorId, -211.895477f, 190.000000f, 29.651011f, 2.674819f, SetActorPositionPacket.SPAWNTYPE_PLAYERWAKE);
 
@@ -205,12 +226,19 @@ namespace Meteor.Map.Actors
 
         public SubPacket CreatePositionUpdatePacket()
         {
-            return MoveActorToPositionPacket.BuildPacket(Id, positionX, positionY, positionZ, rotation, moveState);
+            return MoveActorToPositionPacket.BuildPacket(Id, positionX, positionY + HoverHeight, positionZ, rotation, moveState, HoverHeight);
+        }
+
+        // 0x0134 byte 1. Retail sends 3 for every monster; with 0 the client drew no ground effects for
+        // monster helpers.
+        public virtual uint StateSubByte()
+        {
+            return 0;
         }
 
         public SubPacket CreateStatePacket()
         {
-            return SetActorStatePacket.BuildPacket(Id, currentMainState, 0);
+            return SetActorStatePacket.BuildPacket(Id, currentMainState, StateSubByte());
         }
 
         public List<SubPacket> GetEventConditionPackets()
@@ -478,10 +506,20 @@ namespace Meteor.Map.Actors
                     {
                         Vector3 t = cadenceTarget;
                         cadenceTarget = null;
-                        packets.Add(MoveActorToPositionPacket.BuildPacket(Id, t.X, t.Y, t.Z, cadenceRot, moveState));
+                        packets.Add(MoveActorToPositionPacket.BuildPacket(Id, t.X, t.Y + HoverHeight, t.Z, cadenceRot, moveState, HoverHeight));
+                        lastSentX = t.X; lastSentY = t.Y; lastSentZ = t.Z;
+                        lastSentRot = cadenceRot; lastSentMoveState = moveState;
                     }
-                    else if (!cadenceHold)
+                    // Only when something moved: state changes and LookAt raise the flag too, and an unchanged
+                    // 0x00CF arriving with a cast or stance result restarts the actor's idle motion, cancelling
+                    // the cast pose or the sheathe.
+                    else if (!cadenceHold && (positionX != lastSentX || positionY != lastSentY || positionZ != lastSentZ
+                        || rotation != lastSentRot || moveState != lastSentMoveState))
+                    {
+                        lastSentX = positionX; lastSentY = positionY; lastSentZ = positionZ;
+                        lastSentRot = rotation; lastSentMoveState = moveState;
                         packets.Add(CreatePositionUpdatePacket());
+                    }
                 }
 
                 if ((updateFlags & ActorUpdateFlags.Speed) != 0)
@@ -675,7 +713,7 @@ namespace Meteor.Map.Actors
                 //CurrentArea.BroadcastPacketAroundPoint(positionX, positionY, CreateSpawnTeleportPacket(0));
             }
             else
-                CurrentArea.BroadcastPacketAroundActor(this, MoveActorToPositionPacket.BuildPacket(Id, x, y, z, rot, moveState));
+                CurrentArea.BroadcastPacketAroundActor(this, MoveActorToPositionPacket.BuildPacket(Id, x, y + HoverHeight, z, rot, moveState, HoverHeight));
         }
 
         public void LookAt(Actor actor)
@@ -708,7 +746,9 @@ namespace Meteor.Map.Actors
                 var dX = this.positionX - x;
                 var dY = this.positionZ - z;
                 var rot2 = Math.Atan2(dY, dX);
-                var dRot = Math.PI - rot2 + Math.PI / 2;
+                // Wrapped to [-pi, pi] like the client's own yaw: the raw value ran 0.5pi..2.5pi and npcs
+                // spun in place at the end of a path.
+                var dRot = Math.IEEERemainder(Math.PI - rot2 + Math.PI / 2, 2 * Math.PI);
 
                 // pending move, dont need to unset it
                 this.updateFlags |= ActorUpdateFlags.Position;

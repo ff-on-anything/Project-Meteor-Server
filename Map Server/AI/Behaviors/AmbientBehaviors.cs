@@ -25,6 +25,8 @@ using Meteor.Common;
 using Meteor.Map.Actors;
 using Meteor.Map.actors.chara.ai;
 using Meteor.Map.Scripting;
+using Meteor.Map.actors.chara.npc;
+using Meteor.Map.packets.send.actor.battle;
 
 namespace Meteor.Map.AI.Behaviors
 {
@@ -79,11 +81,24 @@ namespace Meteor.Map.AI.Behaviors
             if ((granted & Channels.Move) == 0 || !brain.CanMove() || brain.Mover.IsMoving || Now < nextMove)
                 return;
             nextMove = Now + (long)(Params.Range("delay", Rng, 10) * 1000);
+            if (!PlayersNearby())
+                return;
             float radius = Params.Float("radius", 15);
             var centre = Params.Point("centre") ?? brain.Home;
             var dest = Actor.FindRandomPoint(centre.X, centre.Y, centre.Z, Math.Min(1.5f, radius), radius);
             if (dest != null)
                 brain.Mover.MoveTo(dest, Brain.Pace(Params.String("pace", "walk")));
+        }
+
+        // Monsters with no player this close stay put: thousands walking at once, each step checked
+        // against the zone's collision, starved the zone thread.
+        private const int ACTIVITY_RANGE = 100;
+
+        private bool PlayersNearby()
+        {
+            if (!(Actor is BattleNpc) || Actor is Ally || Actor.CurrentArea == null)
+                return true;
+            return Actor.CurrentArea.GetActorsAroundActor<Player>(Actor, ACTIVITY_RANGE).Count > 0;
         }
 
         public override void OnLose(Channels lost)
@@ -207,8 +222,25 @@ namespace Meteor.Map.AI.Behaviors
                     continue;
                 Actor.hateContainer.AddBaseHate(c.TargetChara);
                 EventBus.Raise(new ActorEvent(ActorEventType.Aggro, Actor, c.TargetChara) { Name = "link" });
+                // The monster that was fighting counts its helpers for the kill's link EXP bonus.
+                if (c is BattleNpc caller)
+                    caller.SetMobMod((uint)MobModifier.LinkCount, caller.GetMobMod(MobModifier.LinkCount) + 1);
+                SendLinkPopup(c, c.TargetChara);
                 return;
             }
+        }
+
+        // "X calls for help. 1 more enemy joins": the client shows it as the "Link!" popup, but only when
+        // the performer is the viewer or a party member, so it goes out from the player (a pet's owner).
+        private const ushort TEXT_CALLS_FOR_HELP = 30129;
+
+        private static void SendLinkPopup(Character caller, Character target)
+        {
+            Character performer = target is Pet && target.ownerChara != null ? target.ownerChara : target;
+            if (!(performer is Player) || performer.CurrentArea == null)
+                return;
+            var result = new CommandResult(caller.Id, TEXT_CALLS_FOR_HELP, 0, 1, 1);
+            performer.CurrentArea.BroadcastPacketAroundActor(performer, CommandResultX01Packet.BuildPacket(performer.Id, 0x7C000062, 0, result));
         }
 
         private bool Linked(Character other, string by)

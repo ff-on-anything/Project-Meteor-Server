@@ -1,22 +1,24 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Battle/Actions")
+
+--[[
+Gladiator opener, combo into Flat Blade or Savage Blade, with more damage from the front. Potency
+1.0 is the gladiator reference; the x1.2 front bonus is a guess.
+--]]
+
+local params = {
+	potency = 1.0,
+	positionalPotency = 1.2,
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
-
-function onPositional(caster, target, skill)
-    skill.basePotency = skill.basePotency * 1.25;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

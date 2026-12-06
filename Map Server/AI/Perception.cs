@@ -124,6 +124,9 @@ namespace Meteor.Map.AI
                 return false;
             if (!Factions.IsHostile(owner, target) || !PassesFilter(target))
                 return false;
+            // A leve's monsters only notice that leve's participants.
+            if (owner is BattleNpc bnpc && bnpc.leveDirector != null && target is Player && !bnpc.leveDirector.IsParticipant(target))
+                return false;
             if (LevelGap > 0 && target.GetLevel() - owner.GetLevel() > LevelGap)
                 return false;
             if (Math.Abs(target.positionY - owner.positionY) > VerticalLimit)

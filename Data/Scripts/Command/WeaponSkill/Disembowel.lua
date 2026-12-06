@@ -1,26 +1,29 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+May inflict Paralysis, with chance and duration from the DB; comboed from Feint the duration
+doubles. Potency 0.95 for its 750 TP cost.
+--]]
+
+local params = {
+	potency = 0.95,
+	status = "always",          -- DB chance 0.75
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
---Increased paralysis duration
 function onCombo(caster, target, skill)
-    skill.statusDuration = skill.statusDuration * 2;
-end;
+	skill.statusDuration = skill.statusDuration * 2
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

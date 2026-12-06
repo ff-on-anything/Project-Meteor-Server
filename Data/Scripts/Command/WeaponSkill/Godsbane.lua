@@ -1,47 +1,38 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
 require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Threefold attack; comboed from Maim it gains crit rate. With Berserk up it clears the stacks (attack
+and defense restored, the status stays) for +12.5 hit-rate points. C# runs onSkillFinish once per
+hit, so the reset runs once in onSkillStart. Potency 1.8 over three hits.
+--]]
+
+local BERSERK = 223207     -- player Berserk; 223160 is the monster TP move
+
+local params = {
+	potency = 1.8 / 3,
+	comboCrit = 15,
+	status = "none",
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    --Get Berserk statuseffect
-    local berserk = caster.statusEffects:GetStatusEffectById(223160);
-
-    --if it isn't nil, remove the AP and Defense mods and reset extra to 0, increase accuracy
-    if berserk != nil then
-        local apPerHit = 20;
-        local defPerHit = 20;
-
-        if berserk:GetTier() == 2 then
-            apPerHit = 24;
-        end
-
-        caster:SubtractMod(modifiersGlobal.Attack, apPerHit * berserk:GetExtra());
-        caster:AddMod(modifiersGlobal.Defense, defPerHit * berserk:GetExtra());
-
-        berserk:SetExtra(0);
-        skill.accuracyModifier = 50;
-    end;
-
-    return 0;
-end;
-
---Increased crit rate
-function onCombo(caster, target, skill)
-    --This is about 25% crit. Don't know if that's what it gave on retail but seems kind of reasonable
-    skill.critRateBonus = 200;
-end;
+	local berserk = caster.statusEffects:GetStatusEffectById(BERSERK)
+	if berserk ~= nil then
+		local stacks = berserk:GetExtra()
+		local apPerHit = (berserk:GetTier() == 2) and 24 or 20
+		caster:SubtractMod(Modifier.Attack, apPerHit * stacks)
+		caster:AddMod(Modifier.Defense, 20 * stacks)
+		berserk:SetExtra(0)
+		skill.accuracyModifier = 50
+	end
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

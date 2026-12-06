@@ -1,9 +1,9 @@
-require("Global");
+require("Global")
 
 properties = {
-    permissions = 0,
-    parameters = "",
-    description =
+	permissions = 0,
+	parameters = "",
+	description =
 [[
 Changes appearance for equipment with given parameters.
 !graphic <slot> <wID> <eID> <vID> <vID>
@@ -11,13 +11,13 @@ Changes appearance for equipment with given parameters.
 }
 
 function onTrigger(player, argc)
-    local messageID = MESSAGE_TYPE_SYSTEM_ERROR;
-    local sender = "[changetonpc] ";
-        
-	local npc = player.CurrentArea:FindActorInArea(player.currentTarget);
-	
-    if npc then
-        player:ChangeIntoNpc(npc);
-    end
-           
+	local messageId = MESSAGE_TYPE_SYSTEM_ERROR
+	local sender = "[changetonpc] "
+
+	local npc = player.CurrentArea:FindActorInArea(player.currentTarget)
+
+	if npc then
+		player:ChangeIntoNpc(npc)
+	end
+
 end

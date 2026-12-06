@@ -1,43 +1,48 @@
+require("Global")
+require("Aetheryte")
+require("Utils")
+
 --[[
-
-GuildleveWarpPoint Script
-
-Functions:
-
-eventGuildleveReward(glId, completionTimeSec, completeReward, difficultyBonus, faction, gil???, factionBonus, RewardId1, RewardAmount1, RewardId2, RewardAmount2, difficulty) - Open Reward Dialog
-eventTalkGuildleveWarp(returnAetheryteID1, returnAetheryte2) - Opens choice menu
+Aetherial node a completed battle leve leaves at its last objective: shows the reward window, then
+offers the return to the leve's aetheryte. GuildleveDirector:ClaimReward pays the gil and item once;
+a player who never touches the node collects them later at any aetheryte. Client functions:
+Data/Docs/Scripts/Chara/Npc/Object/GuildleveWarpPoint.md.
 --]]
 
-require ("Global")
-require ("Aetheryte")
-require ("Utils")
-
 function init(npc)
-	return false, false, 0, 0;	
+	return false, false, 0, 0
 end
 
 function onEventStarted(player, npc, triggerName)
-	local currentGLDirector = player:GetGuildleveDirector();
-	local glData = currentGLDirector.guildleveData;
-
-	callClientFunction(player, "eventGuildleveReward", currentGLDirector.guildleveId, currentGLDirector.completionTime, 24, 24, 0, 0, 0, 0, 0, 0, 0, currentGLDirector.selectedDifficulty);
-	
-	local choice = callClientFunction(player, "eventTalkGuildleveWarp", glData.aetheryte, 0);
-	
-	if (choice == 3) then
-		local destination = aetheryteTeleportPositions[glData.aetheryte];
-		if (destination ~= nil) then
-			randoPos = getRandomPointInBand(destination[2], destination[4], 3, 5);
-			rotation = getAngleFacing(randoPos.x, randoPos.y, destination[2], destination[4]);
-			GetWorldManager():DoZoneChange(player, destination[1], nil, 0, 2, randoPos.x, destination[3], randoPos.y, rotation);
-			currentGLDirector:EndDirector();
-		end
-	elseif (choice == 4) then
-		currentGLDirector:EndDirector();
+	local director = player:GetGuildleveDirector()
+	if director == nil then
+		player:EndEvent()
+		return
 	end
-	
-	player:EndEvent();
-end
+	local glData = director.guildleveData
 
---50023: GL COMPLETE!
---50132: You earn faction credits from X
+	-- The reward is paid once the window closes, as retail does.
+	local r = director:PeekReward(player)
+	if r ~= nil then
+		callClientFunction(player, "eventGuildleveReward", r.glId, r.clearSeconds, r.missionBonus, r.difficultyBonus,
+			r.faction, r.factionBonus, r.factionCredit, 1000001, r.gil, r.item2, r.qty2, r.stars)
+		director:ClaimReward(player)
+	end
+
+	local choice = callClientFunction(player, "eventTalkGuildleveWarp", glData.aetheryte, 0)
+
+	-- The zone change removes every actor on the client, so the node's EndEvent has to go first.
+	player:EndEvent()
+
+	if choice == 3 then
+		local destination = aetheryteTeleportPositions[glData.aetheryte]
+		if destination ~= nil then
+			local randoPos = getRandomPointInBand(destination[2], destination[4], 3, 5)
+			local rotation = getAngleFacing(randoPos.x, randoPos.y, destination[2], destination[4])
+			GetWorldManager():DoZoneChange(player, destination[1], nil, 0, 2, randoPos.x, destination[3], randoPos.y, rotation)
+			player:AddHP(player:GetMaxHP())
+			player:AddMP(player:GetMaxMP())
+			player:SendGameMessage(GetWorldMaster(), 50028, 0x20) -- HP and MP are restored
+		end
+	end
+end

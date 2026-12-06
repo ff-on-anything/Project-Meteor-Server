@@ -1,21 +1,24 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Battle/Actions")
+
+--[[
+Always stuns. Potency 0.85 matches retail hits against Fast Blade.
+--]]
+
+local params = {
+	potency = 0.85,
+	status = "always",
+	statusChance = 1.0,
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

@@ -1,4 +1,4 @@
-/*
+﻿/*
 ===========================================================================
 Copyright (C) 2015-2019 Project Meteor Dev Team
 
@@ -22,6 +22,7 @@ along with Project Meteor Server. If not, see <https:www.gnu.org/licenses/>.
 using Meteor.Common;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Meteor.Map.DataObjects;
 using Meteor.Map.DataObjects.chara;
 using Meteor.Map.lua;
@@ -51,7 +52,7 @@ using System.Text;
 
 namespace Meteor.Map.Actors
 {
-    class Player : Character
+    partial class Player : Character
     {
         public const int TIMER_TOTORAK = 0;
         public const int TIMER_DZEMAEL = 1;
@@ -120,6 +121,13 @@ namespace Meteor.Map.Actors
         public ushort gmLevel = 0;
         public bool isGM => gmLevel > 0;
         public bool isZoneChanging = true;
+        // Instance raid entry and outcome, read by the fight and its director script: raidStarted once
+        // the client's startEvent has run, raidOutcome the clearEvent/failedEvent code (0 = none yet).
+        public bool raidStarted;
+        public int raidOutcome;
+        // Set when the player takes the exit after a clear.
+        public bool raidLeaving;
+        private volatile bool seamlessCheckPending;
         public byte LoginDreamCode = 0;
 
         //Trading
@@ -151,6 +159,8 @@ namespace Meteor.Map.Actors
         //Quest Actors (MUST MATCH playerWork.questScenario/questGuildleve)
         public Quest[] questScenario = new Quest[16];
         public uint[] questGuildleve = new uint[8];
+        // Local leve progress, same index as playerWork.questGuildleve.
+        public PassiveGuildleve[] passiveGuildleves = new PassiveGuildleve[8];
 
         // The craft menu's Recent and Awarded recipe lists, newest first. The menu shows 8.
         private const int MAX_RECIPE_LIST = 8;
@@ -294,6 +304,7 @@ namespace Meteor.Map.Actors
             this.aiContainer = new AIContainer(this, new PlayerController(this), null, new TargetFind(this));
             factionId = Meteor.Map.AI.Factions.Player;
             bonusAllotments = Database.LoadBonusAllotments(this);
+            RefreshAcquiredCommands(false);
             CalculateBaseStats();
             AccrueRestedOffline();
             UpdateRemainBonusPoint(false);
@@ -364,7 +375,11 @@ namespace Meteor.Map.Actors
             subpackets.Add(CreateAppearancePacket());
             subpackets.Add(CreateNamePacket());
             subpackets.Add(_0xFPacket.BuildPacket(Id));
-            subpackets.Add(CreateStatePacket());
+            // A death still to replay: the player's own bundle says passive; others see the KO.
+            if (pendingDeathReplay && IsMyPlayer(requestPlayer.Id))
+                subpackets.Add(SetActorStatePacket.BuildPacket(Id, SetActorStatePacket.MAIN_STATE_PASSIVE, 0));
+            else
+                subpackets.Add(CreateStatePacket());
             subpackets.Add(CreateSubStatePacket());
             subpackets.Add(CreateInitStatusPacket());
             subpackets.Add(CreateSetActorIconPacket());
@@ -614,7 +629,7 @@ namespace Meteor.Map.Actors
 
         public void SendSeamlessZoneInPackets()
         {
-            QueuePacket(SetMusicPacket.BuildPacket(Id, CurrentArea.bgmDay, SetMusicPacket.EFFECT_FADEIN));
+            QueuePacket(SetMusicPacket.BuildPacket(Id, GetZoneMusic(), SetMusicPacket.EFFECT_FADEIN));
             QueuePacket(SetWeatherPacket.BuildPacket(Id, SetWeatherPacket.WEATHER_CLEAR, 1));
         }
 
@@ -623,7 +638,8 @@ namespace Meteor.Map.Actors
             QueuePacket(SetActorIsZoningPacket.BuildPacket(Id, false));
             QueuePacket(SetDalamudPacket.BuildPacket(Id, 7));
 
-            //Music Packets
+            //Music Packets (mode 1 replaces whatever is playing, battle track included)
+            ResetBattleMusic();
             if (currentMainState == SetActorStatePacket.MAIN_STATE_MOUNTED)
             {
                 if (rentalExpireTime != 0)
@@ -637,11 +653,19 @@ namespace Meteor.Map.Actors
                 }
             }
             else
-                QueuePacket(SetMusicPacket.BuildPacket(Id, CurrentArea.bgmDay, 0x01)); //Zone
+                QueuePacket(SetMusicPacket.BuildPacket(Id, GetZoneMusic(), 0x01)); //Zone (or a running leve's track)
 
-            QueuePacket(SetWeatherPacket.BuildPacket(Id, SetWeatherPacket.WEATHER_CLEAR, 1));
+            QueuePacket(SetWeatherPacket.BuildPacket(Id, CurrentArea.zoneInWeather != 0 ? CurrentArea.zoneInWeather : SetWeatherPacket.WEATHER_CLEAR, 1));
 
             QueuePacket(SetMapPacket.BuildPacket(Id, CurrentArea.RegionId, CurrentArea.ZoneId));
+
+            // Zoning in KO'd: spawn passive in the client and replay the death after the zone-in.
+            if (IsDead() && !skipDeathReplayOnce)
+            {
+                pendingDeathReplay = true;
+                deathReplayAt = DateTime.MaxValue;
+            }
+            skipDeathReplayOnce = false;
 
             QueuePackets(GetSpawnPackets(this, spawnType));
 
@@ -823,6 +847,7 @@ namespace Meteor.Map.Actors
             Database.SetRestInnLogoutTime(this, CurrentArea != null && CurrentArea.isInn ? Utils.UnixTimeStampUTC(GameClock.Now) : 0);
 
             //Remove actor from zone and main server list
+            Server.GetWorldManager().ClearMergedZone(this);
             CurrentArea.RemoveActorFromZone(this);
 
             //Set Destination to 0
@@ -832,12 +857,17 @@ namespace Meteor.Map.Actors
             //Clean up parties
             RemoveFromCurrentPartyAndCleanup();
 
-            //Save Player
+            SaveState();
+        }
+
+        // What a logout saves, without leaving the zone: also run for everyone when the server stops.
+        public void SaveState()
+        {
             Database.SavePlayerPlayTime(this);
             Database.SavePlayerPosition(this);
             Database.SavePlayerStatusEffects(this);
+            Database.SavePlayerMainState(this, IsDead() || pendingDeathReplay);
 
-            //Save Quests
             foreach (Quest quest in questScenario)
             {
                 if (quest != null)
@@ -851,6 +881,7 @@ namespace Meteor.Map.Actors
             playerSession.LockUpdates(true);
 
             //Remove actor from zone and main server list
+            Server.GetWorldManager().ClearMergedZone(this);
             CurrentArea.RemoveActorFromZone(this);
 
             //Clean up parties
@@ -974,7 +1005,139 @@ namespace Meteor.Map.Actors
         // Back to the zone's own track, after crafting and the like change it.
         public void ResetMusic()
         {
-            ChangeMusic(CurrentArea.bgmDay);
+            ResetBattleMusic();
+            ChangeMusic(GetZoneMusic());
+        }
+
+        // The battle track is pushed once per fight and popped back to the zone track a few seconds
+        // after the last enemy lets go. KO keeps whatever is playing.
+        private bool battleMusicActive;
+        // Set by a sheathe: hate alone must not bring the battle track back until the next engage.
+        private bool battleMusicSuppressed;
+        private DateTime outOfCombatSince = DateTime.MinValue;
+        private DateTime nextBattleMusicCheck = DateTime.MinValue;
+        public const double BATTLE_MUSIC_END_GRACE_SECONDS = 5;
+
+        public bool IsBattleMusicActive()
+        {
+            return battleMusicActive;
+        }
+
+        // Outside combat a leve's participants hear the leve's track.
+        public ushort GetZoneMusic()
+        {
+            ushort leve = GetLeveMusic();
+            if (leve != 0)
+                return leve;
+            return CurrentArea == null ? (ushort)0 : CurrentArea.bgmDay;
+        }
+
+        // Non-zero while this player takes part in a placed or running leve. Leaving the leve in any
+        // way drops it, so nothing here needs clearing.
+        public ushort GetLeveMusic()
+        {
+            GuildleveDirector leve = GetGuildleveDirector();
+            return leve == null ? (ushort)0 : leve.GetLeveMusic(this);
+        }
+
+        // The leve track is the leve's battle music: it replaces the battle push until the leve ends.
+        public void StartLeveMusic()
+        {
+            ushort leve = GetLeveMusic();
+            if (leve == 0)
+                return;
+            battleMusicActive = false;
+            outOfCombatSince = DateTime.MinValue;
+            QueuePacket(SetMusicPacket.BuildPacket(Id, leve, SetMusicPacket.EFFECT_FADEIN));
+        }
+
+        // The leve is over for this player: the battle track if a fight is still on, else the zone's.
+        public void RestoreFieldMusic()
+        {
+            if (playerSession == null || CurrentArea == null || isZoneChanging)
+                return;
+            battleMusicActive = false;
+            outOfCombatSince = DateTime.MinValue;
+            if (IsAlive() && !battleMusicSuppressed && IsInCombat() && CurrentArea.bgmBattle != 0
+                && currentMainState != SetActorStatePacket.MAIN_STATE_MOUNTED)
+            {
+                StartBattleMusic();
+                return;
+            }
+            ushort zoneMusic = GetZoneMusic();
+            if (zoneMusic != 0)
+                QueuePacket(SetMusicPacket.BuildPacket(Id, zoneMusic, SetMusicPacket.EFFECT_FADEIN));
+        }
+
+        // Only an engage overrides a sheathe's suppression.
+        public void StartBattleMusic(bool fromEngage = false)
+        {
+            if (fromEngage)
+                battleMusicSuppressed = false;
+            else if (battleMusicSuppressed)
+                return;
+            outOfCombatSince = DateTime.MinValue;
+            if (battleMusicActive || CurrentArea == null || CurrentArea.bgmBattle == 0 || isZoneChanging || !IsAlive())
+                return;
+            // A leve participant already hears the leve's battle track; fights don't switch it.
+            if (GetLeveMusic() != 0)
+                return;
+            if (currentMainState == SetActorStatePacket.MAIN_STATE_MOUNTED)
+                return;
+            battleMusicActive = true;
+            // Immediate, not fade-in: a fade-in starts its track 2 s later, after the client has
+            // already ignored a zone-track request for the track still playing.
+            QueuePacket(SetMusicPacket.BuildPacket(Id, CurrentArea.bgmBattle, SetMusicPacket.EFFECT_IMMEDIATE));
+        }
+
+        public void EndBattleMusic()
+        {
+            if (!battleMusicActive)
+                return;
+            battleMusicActive = false;
+            outOfCombatSince = DateTime.MinValue;
+            ushort zoneMusic = GetZoneMusic();
+            if (zoneMusic != 0)
+                QueuePacket(SetMusicPacket.BuildPacket(Id, zoneMusic, SetMusicPacket.EFFECT_FADEIN));
+        }
+
+        public void OnDisengageBattleMusic()
+        {
+            battleMusicSuppressed = true;
+            EndBattleMusic();
+        }
+
+        // Forgets the push without sending anything: the caller replaces the track itself.
+        public void ResetBattleMusic()
+        {
+            battleMusicSuppressed = false;
+            battleMusicActive = false;
+            outOfCombatSince = DateTime.MinValue;
+        }
+
+        private void UpdateBattleMusic(DateTime tick)
+        {
+            if (tick < nextBattleMusicCheck)
+                return;
+            nextBattleMusicCheck = tick.AddSeconds(1);
+            if (CurrentArea == null || isZoneChanging || IsDead())
+                return;
+
+            bool inCombat = IsInCombat();
+            if (battleMusicSuppressed && !inCombat)
+                battleMusicSuppressed = false;
+            if (!battleMusicActive)
+            {
+                if (inCombat)
+                    StartBattleMusic();
+                return;
+            }
+            if (inCombat)
+                outOfCombatSince = DateTime.MinValue;
+            else if (outOfCombatSince == DateTime.MinValue)
+                outOfCombatSince = tick;
+            else if ((tick - outOfCombatSince).TotalSeconds >= BATTLE_MUSIC_END_GRACE_SECONDS)
+                EndBattleMusic();
         }
 
 
@@ -1122,7 +1285,8 @@ namespace Meteor.Map.Actors
                             (wpItem.graphicsOffhandEquipmentId & 0x3FF) << 10 |
                             (wpItem.graphicsOffhandVariantId & 0x3FF);
 
-                    if (graphicId != 0)
+                    // A weapon with no offhand look clears the last one (a pugilist's second fist) unless a shield is worn.
+                    if (graphicId != 0 || GetEquipment()?.GetItemAtSlot(SLOT_OFFHAND) == null)
                         appearanceIds[SetActorAppearancePacket.OFFHAND] = graphicId;
                 }
 
@@ -1235,6 +1399,17 @@ namespace Meteor.Map.Actors
             QueuePacket(completedQuestWorkUpdate.BuildPacket(Id));
         }
 
+        // playerWork.questGuildleveComplete, index questId - 120001.
+        private void SendCompletedGuildleveQuests(ushort from, ushort to)
+        {
+            byte[] data = new Bitstream(playerWork.questGuildleveComplete).GetSlice(from, to);
+
+            SetActorPropetyPacket completedQuestWorkUpdate = new SetActorPropetyPacket(from, to, "playerWork/questCompleteG");
+            completedQuestWorkUpdate.AddBitfield(Utils.MurmurHash2("playerWork.questGuildleveComplete", 0), data);
+            completedQuestWorkUpdate.AddTarget();
+            QueuePacket(completedQuestWorkUpdate.BuildPacket(Id));
+        }
+
         public void OnWorkSyncRequest(string propertyName, ushort from = 0, ushort to = 0)
         {
             switch (propertyName)
@@ -1247,6 +1422,9 @@ namespace Meteor.Map.Actors
                     break;
                 case "playerWork/questCompleteS":
                     SendCompletedQuests(from, to);
+                    break;
+                case "playerWork/questCompleteG":
+                    SendCompletedGuildleveQuests(from, to);
                     break;
             }
         }
@@ -1444,6 +1622,16 @@ namespace Meteor.Map.Actors
         public void SetZoneChanging(bool flag)
         {
             isZoneChanging = flag;
+            if (flag)
+                return;
+            // A warp can put the player in one half of a city at a spot that belongs to the other.
+            seamlessCheckPending = true;
+            // The zone-in bundle had the state from when it was built; a revive during loading (Return)
+            // never reached the client. A death to replay waits a moment for the client to settle.
+            if (pendingDeathReplay)
+                deathReplayAt = GameClock.Now.AddSeconds(1.5);
+            else
+                updateFlags |= ActorUpdateFlags.State | ActorUpdateFlags.HpTpMp;
         }
 
         public bool IsInZoneChange()
@@ -1544,12 +1732,60 @@ namespace Meteor.Map.Actors
             return -1;
         }
 
+        // work.guildleveId[16]: slots 0-7 hold regional/faction leve ids, slots 8-15 hold local
+        // leves as (questId - 120000), mirrored by playerWork.questGuildleve[0-7] = 0xA0F00000 | questId.
+        public const int REGIONAL_GUILDLEVE_SLOTS = 8;
+        public const int LOCAL_GUILDLEVE_FIRST_SLOT = 8;
+        public const uint LOCAL_GUILDLEVE_ID_BASE = 120000;
+
+        public static bool IsLocalGuildleveId(uint id)
+        {
+            return id > LOCAL_GUILDLEVE_ID_BASE && id < LOCAL_GUILDLEVE_ID_BASE + 10000;
+        }
+
+        // Free regional slot (0-7), or -1.
         public int GetFreeGuildleveSlot()
         {
-            for (int i = 0; i < work.guildleveId.Length; i++)
+            for (int i = 0; i < REGIONAL_GUILDLEVE_SLOTS; i++)
             {
                 if (work.guildleveId[i] == 0)
                     return i;
+            }
+
+            return -1;
+        }
+
+        // Free local slot as an index into playerWork.questGuildleve (0-7), or -1.
+        public int GetFreeLocalGuildleveSlot()
+        {
+            for (int i = 0; i < playerWork.questGuildleve.Length; i++)
+            {
+                if (playerWork.questGuildleve[i] == 0 && work.guildleveId[LOCAL_GUILDLEVE_FIRST_SLOT + i] == 0)
+                    return i;
+            }
+
+            return -1;
+        }
+
+        // work.guildleveId slot holding this leve (regional 0-7, local 8-15), or -1.
+        public int GetGuildleveWorkSlot(uint id)
+        {
+            if (IsLocalGuildleveId(id))
+            {
+                ushort stored = (ushort)(id - LOCAL_GUILDLEVE_ID_BASE);
+                for (int i = LOCAL_GUILDLEVE_FIRST_SLOT; i < work.guildleveId.Length; i++)
+                {
+                    if (work.guildleveId[i] == stored)
+                        return i;
+                }
+            }
+            else if (id != 0)
+            {
+                for (int i = 0; i < REGIONAL_GUILDLEVE_SLOTS; i++)
+                {
+                    if (work.guildleveId[i] == id)
+                        return i;
+                }
             }
 
             return -1;
@@ -1596,6 +1832,7 @@ namespace Meteor.Map.Actors
                 if (questScenario[i] != null && questScenario[i].Equals(oldQuestInstance))
                 {
                     SendQuestClientUpdate(i);
+                    GrantQuestRewards(oldQuestInstance.GetQuestId());
                     oldQuestInstance.OnComplete();
                     playerWork.questScenarioComplete[oldQuestInstance.GetQuestId() - 110001] = true;
                     Database.SaveCompletedQuests(playerSession.GetActor());
@@ -1612,6 +1849,12 @@ namespace Meteor.Map.Actors
 
         public void CompleteQuest(Quest completed)
         {
+            CompleteQuest(completed, 1);
+        }
+
+        // tier 2+ picks the reward sheet's higher amounts.
+        public void CompleteQuest(Quest completed, int tier)
+        {
             int slot = GetQuestSlot(completed);
             if (slot >= 0)
             {
@@ -1620,6 +1863,8 @@ namespace Meteor.Map.Actors
                 questScenario[slot] = null;
                 playerWork.questScenario[slot] = 0;
                 SendQuestClientUpdate(slot);
+
+                GrantQuestRewards(completed.GetQuestId(), tier);
 
                 // Reset active quest and quest state
                 completed.OnComplete();
@@ -1914,59 +2159,172 @@ namespace Meteor.Map.Actors
         #region Guildleves
         public void AddGuildleve(uint id)
         {
+            if (IsLocalGuildleveId(id))
+            {
+                AddLocalGuildleve(id);
+                return;
+            }
+
             int freeSlot = GetFreeGuildleveSlot();
 
             if (freeSlot == -1)
                 return;
 
             work.guildleveId[freeSlot] = (ushort)id;
+            work.guildleveDone[freeSlot] = false;
+            work.guildleveChecked[freeSlot] = false;
             Database.SaveGuildleve(this, id, freeSlot);
             SendGuildleveClientUpdate(freeSlot);
         }
 
-        public void MarkGuildleve(uint id, bool abandoned, bool completed)
+        // Local (passive) leve: playerWork.questGuildleve[n] = 0xA0F00000 | questId and
+        // work.guildleveId[8 + n] = questId - 120000.
+        public void AddLocalGuildleve(uint questId)
         {
-            if (HasGuildleve(id))
-            {
-                for (int i = 0; i < work.guildleveId.Length; i++)
-                {
-                    if (work.guildleveId[i] == id)
-                    {
-                        work.guildleveChecked[i] = completed;
-                        work.guildleveDone[i] = abandoned;
-                        Database.MarkGuildleve(this, id, abandoned, completed);
-                        SendGuildleveMarkClientUpdate(i);
-                    }
-                }
-            }
+            AddLocalGuildleve(questId, 0);
         }
 
+        public void AddLocalGuildleve(uint questId, byte difficulty)
+        {
+            if (!IsLocalGuildleveId(questId) || HasGuildleve(questId))
+                return;
+
+            int localSlot = GetFreeLocalGuildleveSlot();
+            if (localSlot == -1)
+                return;
+
+            int workSlot = LOCAL_GUILDLEVE_FIRST_SLOT + localSlot;
+            playerWork.questGuildleve[localSlot] = 0xA0F00000 | questId;
+            work.guildleveId[workSlot] = (ushort)(questId - LOCAL_GUILDLEVE_ID_BASE);
+            work.guildleveDone[workSlot] = false;
+            work.guildleveChecked[workSlot] = false;
+            Database.SaveLocalGuildleve(this, questId, localSlot);
+            passiveGuildleves[localSlot] = PassiveGuildleve.Create(this, questId, difficulty);
+            passiveGuildleves[localSlot]?.SaveData();
+            SendLocalGuildleveClientUpdate(localSlot);
+        }
+
+        // Takes a local leve at a difficulty (0-3).
+        public void AddQuestGuildleve(uint id, byte difficulty)
+        {
+            AddLocalGuildleve(id, difficulty);
+        }
+
+        public PassiveGuildleve GetQuestGuildleve(uint id)
+        {
+            int slot = GetQuestGuildleveSlot(id);
+            return slot == -1 ? null : passiveGuildleves[slot];
+        }
+
+        public bool HasQuestGuildleve(uint id)
+        {
+            return GetQuestGuildleveSlot(id) != -1;
+        }
+
+        // Index into playerWork.questGuildleve (0-7) holding this local leve, or -1.
+        public int GetQuestGuildleveSlot(uint id)
+        {
+            uint actorId = 0xA0F00000 | (id & 0xFFFFF);
+            for (int i = 0; i < playerWork.questGuildleve.Length; i++)
+            {
+                if (playerWork.questGuildleve[i] == actorId)
+                    return i;
+            }
+            return -1;
+        }
+
+        // The journal reads (done, checked) as 0 0 retained, 0 1 active, 1 0 failed, 1 1 completed.
+        // The DB columns "abandoned"/"completed" hold done/checked.
+        public void SetGuildleveState(uint id, bool done, bool isChecked)
+        {
+            int slot = GetGuildleveWorkSlot(id);
+            if (slot == -1)
+                return;
+
+            work.guildleveDone[slot] = done;
+            work.guildleveChecked[slot] = isChecked;
+            if (slot >= LOCAL_GUILDLEVE_FIRST_SLOT)
+                Database.MarkLocalGuildleve(this, id, done, isChecked);
+            else
+                Database.MarkGuildleve(this, id, done, isChecked);
+            SendGuildleveMarkClientUpdate(slot);
+        }
+
+        public void SetGuildleveRetained(uint id) { SetGuildleveState(id, false, false); }
+        public void SetGuildleveActive(uint id) { SetGuildleveState(id, false, true); }
+        public void SetGuildleveFailed(uint id) { SetGuildleveState(id, true, false); }
+        public void SetGuildleveCompleted(uint id) { SetGuildleveState(id, true, true); }
+
+        public bool IsGuildleveFailed(uint id)
+        {
+            int slot = GetGuildleveWorkSlot(id);
+            return slot != -1 && work.guildleveDone[slot] && !work.guildleveChecked[slot];
+        }
+
+        // Kept for scripts: "abandoned" is the done bit and "completed" the checked bit.
+        public void MarkGuildleve(uint id, bool abandoned, bool completed)
+        {
+            SetGuildleveState(id, abandoned, completed);
+        }
+
+        // The journal lists leves only up to the first empty slot, so the ones after a removed leve move up.
         public void RemoveGuildleve(uint id)
         {
-            if (HasGuildleve(id))
+            int slot = GetGuildleveWorkSlot(id);
+            if (slot == -1)
+                return;
+
+            bool isLocal = slot >= LOCAL_GUILDLEVE_FIRST_SLOT;
+            int first = isLocal ? LOCAL_GUILDLEVE_FIRST_SLOT : 0;
+            int last = isLocal ? work.guildleveId.Length - 1 : LOCAL_GUILDLEVE_FIRST_SLOT - 1;
+
+            if (isLocal)
+                Database.RemoveLocalGuildleve(this, id);
+            else
+                Database.RemoveGuildleve(this, id);
+
+            for (int s = slot; s < last; s++)
             {
-                for (int i = 0; i < work.guildleveId.Length; i++)
+                work.guildleveId[s] = work.guildleveId[s + 1];
+                work.guildleveDone[s] = work.guildleveDone[s + 1];
+                work.guildleveChecked[s] = work.guildleveChecked[s + 1];
+                if (isLocal)
                 {
-                    if (work.guildleveId[i] == id)
-                    {
-                        Database.RemoveGuildleve(this, id);
-                        work.guildleveId[i] = 0;
-                        SendGuildleveClientUpdate(i);
-                        break;
-                    }
+                    int l = s - first;
+                    playerWork.questGuildleve[l] = playerWork.questGuildleve[l + 1];
+                    passiveGuildleves[l] = passiveGuildleves[l + 1];
                 }
+                if (work.guildleveId[s] != 0)
+                    Database.SetGuildleveSlot(this, isLocal ? work.guildleveId[s] + LOCAL_GUILDLEVE_ID_BASE : work.guildleveId[s], s - first, isLocal);
             }
+            work.guildleveId[last] = 0;
+            work.guildleveDone[last] = false;
+            work.guildleveChecked[last] = false;
+            if (isLocal)
+            {
+                playerWork.questGuildleve[last - first] = 0;
+                passiveGuildleves[last - first] = null;
+            }
+
+            ActorPropertyPacketUtil propPacketUtil = new ActorPropertyPacketUtil("work/guildleve", this);
+            for (int s = slot; s <= last; s++)
+            {
+                propPacketUtil.AddProperty(String.Format("work.guildleveId[{0}]", s));
+                propPacketUtil.AddProperty(String.Format("work.guildleveDone[{0}]", s));
+                propPacketUtil.AddProperty(String.Format("work.guildleveChecked[{0}]", s));
+            }
+            if (isLocal)
+            {
+                propPacketUtil.NewTarget("playerWork/journal");
+                for (int s = slot; s <= last; s++)
+                    propPacketUtil.AddProperty(String.Format("playerWork.questGuildleve[{0}]", s - first));
+            }
+            QueuePackets(propPacketUtil.Done());
         }
 
         public bool HasGuildleve(uint id)
         {
-            for (int i = 0; i < work.guildleveId.Length; i++)
-            {
-                if (work.guildleveId[i] == id)
-                    return true;
-            }
-
-            return false;
+            return GetGuildleveWorkSlot(id) != -1;
         }
         #endregion
 
@@ -2038,9 +2396,44 @@ namespace Meteor.Map.Actors
 
         public Quest[] GetQuestsForNpc(Npc npc)
         {
+            return GetQuestsForNpcEvent(npc, QuestNpcRouting.EVENT_ANY);
+        }
+
+        // The held quests that declare this npc's class, the one that owns the spawn first, so a class
+        // several quests arm (a shared push trigger, the Path companion) reaches the right quest.
+        public Quest[] GetQuestsForNpcEvent(Npc npc, int eventType)
+        {
             Quest[] quests = questStateManager.GetQuestsForNpc(npc, CurrentArea.IsPrivate());
             Array.Sort(quests, (q1, q2) => (q1.HasData() ? 1 : 0) - (q2.HasData() ? 1 : 0));
-            return quests;
+            if (quests.Length < 2)
+                return quests;
+            return QuestNpcRouting.Order(quests, q => QuestNpcRouting.Score(
+                OwnsByGate(q, npc), QuestNpcRouting.OwnsByName(q.Name, npc.GetUniqueId()),
+                IsEventEnabled(q, npc, eventType))).ToArray();
+        }
+
+        private static bool OwnsByGate(Quest quest, Npc npc)
+        {
+            if (npc.questGates == null)
+                return false;
+            foreach (QuestGate gate in npc.questGates)
+                if (gate.questId == quest.GetQuestId() && gate.Admits(quest.GetSequence()))
+                    return true;
+            return false;
+        }
+
+        private static bool IsEventEnabled(Quest quest, Npc npc, int eventType)
+        {
+            QuestState.QuestENpc enpc = quest.GetQuestState()?.GetENpc(npc.GetActorClassId());
+            if (enpc == null)
+                return false;
+            switch (eventType)
+            {
+                case QuestNpcRouting.EVENT_TALK: return enpc.isTalkEnabled;
+                case QuestNpcRouting.EVENT_PUSH: return enpc.isPushEnabled;
+                case QuestNpcRouting.EVENT_EMOTE: return enpc.isEmoteEnabled;
+                default: return false;
+            }
         }
 
         public void ForceQuestStateUpdate()
@@ -2141,6 +2534,15 @@ namespace Meteor.Map.Actors
         {
             ActorPropertyPacketUtil propPacketUtil = new ActorPropertyPacketUtil("work/guildleve", this);
             propPacketUtil.AddProperty(String.Format("work.guildleveId[{0}]", slot));
+            QueuePackets(propPacketUtil.Done());
+        }
+
+        private void SendLocalGuildleveClientUpdate(int localSlot)
+        {
+            ActorPropertyPacketUtil propPacketUtil = new ActorPropertyPacketUtil("playerWork/journal", this);
+            propPacketUtil.AddProperty(String.Format("playerWork.questGuildleve[{0}]", localSlot));
+            propPacketUtil.NewTarget("work/guildleve");
+            propPacketUtil.AddProperty(String.Format("work.guildleveId[{0}]", LOCAL_GUILDLEVE_FIRST_SLOT + localSlot));
             QueuePackets(propPacketUtil.Done());
         }
 
@@ -2334,8 +2736,6 @@ namespace Meteor.Map.Actors
 
         public void SendInstanceUpdate(bool force = false)
         {
-            //Server.GetWorldManager().SeamlessCheck(this);
-
             //Update Instance
             List<Actor> aroundMe = new List<Actor>();
 
@@ -2343,7 +2743,35 @@ namespace Meteor.Map.Actors
                 aroundMe.AddRange(CurrentArea.GetActorsAroundActor(this, 50));
             if (zone2 != null)
                 aroundMe.AddRange(zone2.GetActorsAroundActor(this, 50));
+            aroundMe.RemoveAll(a => a is Npc npc && npc.questGates != null && !CanSeeQuestNpc(npc));
             playerSession.UpdateInstance(aroundMe, force);
+        }
+
+        // A quest-owned actor exists for this player only while one of its quests is inside the gate's
+        // sequence range and has set the class spawned. The range tells apart spawns of one class.
+        public bool CanSeeQuestNpc(Npc npc)
+        {
+            if (npc.questGates == null)
+                return true;
+            uint classId = npc.GetActorClassId();
+            foreach (QuestGate gate in npc.questGates)
+            {
+                Quest quest = questStateManager.GetActiveQuest(gate.questId);
+                // A replaced quest stays active at SEQ_COMPLETED; its actors are gone.
+                if (quest == null || quest.GetSequence() == Quest.SEQ_COMPLETED || !gate.Admits(quest.GetSequence()))
+                    continue;
+                QuestState.QuestENpc enpc = quest.GetQuestState()?.GetENpc(classId);
+                if (enpc != null && enpc.isSpawned)
+                    return true;
+            }
+            return false;
+        }
+
+        public void RefreshQuestNpcs()
+        {
+            if (playerSession == null || playerSession.isUpdatesLocked || isZoneChanging || CurrentArea == null)
+                return;
+            SendInstanceUpdate();
         }
 
         public bool IsInParty()
@@ -2500,9 +2928,18 @@ namespace Meteor.Map.Actors
             }
         }
 
+        private DateTime lastUpdateTick;
+
         public override void Update(DateTime tick)
         {
+            // A seamless crossing moves the player into a zone the same zone-loop pass may still update.
+            if (tick == lastUpdateTick)
+                return;
+            lastUpdateTick = tick;
+
             UpdateInnResting(tick);
+            UpdatePartyBonus(tick);
+            UpdateKo(tick);
 
             // Chocobo Rental Expirey
             if (rentalExpireTime != 0)
@@ -2526,6 +2963,7 @@ namespace Meteor.Map.Actors
             }
 
             aiContainer.Update(tick);
+            UpdateBattleMusic(tick);
             statusEffects.Update(tick);
             questStateManager.Update(tick);
         }
@@ -2582,7 +3020,16 @@ namespace Meteor.Map.Actors
                 updateFlags ^= ActorUpdateFlags.Hotbar;
             }
 
+            // Checked here, on the zone thread where the position is applied, so the zone switch
+            // can't race the zone loop.
+            float seamFromX = positionX, seamFromZ = positionZ;
             base.PostUpdate(tick, packets);
+            bool seamPending = seamlessCheckPending && !isZoneChanging;
+            if (seamPending)
+                seamlessCheckPending = false;
+            if ((seamPending || positionX != seamFromX || positionZ != seamFromZ)
+                && Server.GetWorldManager().SeamlessCheck(this, seamFromX, seamFromZ))
+                SendInstanceUpdate();
         }
 
         public override void Die(DateTime tick, CommandResultContainer actionContainer = null)
@@ -2644,97 +3091,127 @@ namespace Meteor.Map.Actors
             QueuePackets(recastPacketUtil.Done());
         }
 
-        //Find the first open slot in classId's hotbar and equip an ability there.
+        //Equips commandId in the first open slot of the current bar, unless it is already set.
         public void EquipAbilityInFirstOpenSlot(byte classId, uint commandId, bool printMessage = true)
         {
-            //Find first open slot on class's hotbar slot, then call EquipAbility with that slot.
-            ushort hotbarSlot = 0;
-
-            //If the class we're equipping for is the current class, we can just look at charawork.command
-            if (classId == charaWork.parameterSave.state_mainSkill[0])
-                hotbarSlot = FindFirstCommandSlotById(0);
-            //Otherwise, we need to check the database.
-            else
-                hotbarSlot = (ushort)(Database.FindFirstCommandSlot(this, classId) + charaWork.commandBorder);
-
+            if (classId != GetCurrentClassOrJob() || FindFirstCommandSlotById(commandId) < charaWork.commandBorder + 30)
+                return;
+            ushort hotbarSlot = FindFirstCommandSlotById(0);
+            if (hotbarSlot >= charaWork.commandBorder + 30)
+                return;
             EquipAbility(classId, commandId, hotbarSlot, printMessage);
         }
 
-        //Add commandId to classId's hotbar at hotbarSlot.
-        //If classId is not the current class, do it in the database
-        //hotbarSlot starts at 32
+        //Sets commandId in hotbarSlot (commandBorder-based) of the loaded bar and saves it. A command
+        //already on the bar is moved instead, and a current-class action it displaces goes back into
+        //the first open slot, since those can't be unset.
         public void EquipAbility(byte classId, uint commandId, ushort hotbarSlot, bool printMessage = true)
         {
+            int border = charaWork.commandBorder;
+            commandId &= 0xFFFF;
+            if (classId != GetCurrentClassOrJob() || hotbarSlot < border || hotbarSlot >= border + 30 || commandId == 0)
+            {
+                Program.Log.Warn("[hotbar] {0}: EquipAbility({1}, {2}, {3}) ignored", Name, classId, commandId, hotbarSlot);
+                return;
+            }
+
+            ushort oldSlot = FindFirstCommandSlotById(commandId);
+            if (oldSlot < border + 30)
+            {
+                if (oldSlot != hotbarSlot)
+                    SwapAbilities(oldSlot, hotbarSlot);
+                return;
+            }
+
+            bool displacedOwn = IsOwnAction(charaWork.command[hotbarSlot]);
             var ability = Server.GetWorldManager().GetBattleCommand(commandId);
-            uint trueCommandId = 0xA0F00000 | commandId;
-            ushort lowHotbarSlot = (ushort)(hotbarSlot - charaWork.commandBorder);
+            ushort lowHotbarSlot = (ushort)(hotbarSlot - border);
             ushort maxRecastTime = (ushort)(ability != null ? ability.maxRecastTimeSeconds : 5);
             uint recastEnd = Utils.UnixTimeStampUTC(GameClock.Now) + maxRecastTime;
 
-            Database.EquipAbility(this, classId, (ushort)(hotbarSlot - charaWork.commandBorder), commandId, recastEnd);
-            //If the class we're equipping for is the current class (need to find out if state_mainSkill is supposed to change when you're a job)
-            //then equip the ability in charawork.commands and save in databse, otherwise just save in database
-            if (classId == GetCurrentClassOrJob())
-            {
-                charaWork.command[hotbarSlot] = trueCommandId;
-                charaWork.commandCategory[hotbarSlot] = 1;
-                charaWork.parameterTemp.maxCommandRecastTime[lowHotbarSlot] = maxRecastTime;
-                charaWork.parameterSave.commandSlot_recastTime[lowHotbarSlot] = recastEnd;
+            charaWork.command[hotbarSlot] = 0xA0F00000 | commandId;
+            charaWork.commandCategory[hotbarSlot] = 1;
+            charaWork.parameterTemp.maxCommandRecastTime[lowHotbarSlot] = maxRecastTime;
+            charaWork.parameterSave.commandSlot_recastTime[lowHotbarSlot] = recastEnd;
+            SaveHotbarSlot(hotbarSlot);
 
-                hotbarSlotsToUpdate.Add(hotbarSlot);
-                updateFlags |= ActorUpdateFlags.Hotbar;
-            }
+            if(printMessage)
+                SendGameMessage(Server.GetWorldManager().GetActor(), 30603, 0x20, (int)(lowHotbarSlot + 1), commandId);
 
-
-            if (printMessage)
-                SendGameMessage(Server.GetWorldManager().GetActor(), 30603, 0x20, 0, commandId);
+            if (displacedOwn)
+                PlaceLearnedActions();
         }
 
-        //Doesn't take a classId because the only way to swap abilities is through the ability equip widget oe /eaction, which only apply to current class
-        //hotbarSlot 1 and 2 are 32-indexed.
+        //Writes slot (commandBorder-based) of the loaded bar to the current class or job's saved bar
+        //and queues it for the client.
+        private void SaveHotbarSlot(ushort slot)
+        {
+            ushort low = (ushort)(slot - charaWork.commandBorder);
+            Database.EquipAbility(this, GetCurrentClassOrJob(), low, charaWork.command[slot] & 0xFFFF, charaWork.parameterSave.commandSlot_recastTime[low]);
+            hotbarSlotsToUpdate.Add(slot);
+            updateFlags |= ActorUpdateFlags.Hotbar;
+        }
+
+        //An action of the current class, or of a job's base class: placed by the server, never unset.
+        public bool IsOwnAction(uint command)
+        {
+            if ((command & 0xFFFF) == 0)
+                return false;
+            BattleCommand ability = Server.GetWorldManager().GetBattleCommand(command & 0xFFFF);
+            if (ability == null || ability.job == 0)
+                return false;
+            byte current = GetCurrentClassOrJob();
+            return ability.job == current || ability.job == ActionClassFor(current);
+        }
+
+        //Swaps two slots of the current bar; hotbarSlot1 and 2 are commandBorder-based.
         public void SwapAbilities(ushort hotbarSlot1, ushort hotbarSlot2)
         {
-            //0 indexed hotbar slots for saving to database and recast timers
-            uint lowHotbarSlot1 = (ushort)(hotbarSlot1 - charaWork.commandBorder);
-            uint lowHotbarSlot2 = (ushort)(hotbarSlot2 - charaWork.commandBorder);
+            int border = charaWork.commandBorder;
+            if (hotbarSlot1 < border || hotbarSlot1 >= border + 30 || hotbarSlot2 < border || hotbarSlot2 >= border + 30 || hotbarSlot1 == hotbarSlot2)
+                return;
+            int low1 = hotbarSlot1 - border;
+            int low2 = hotbarSlot2 - border;
 
-            //Store information about first command
-            uint commandId = charaWork.command[hotbarSlot1];
-            uint recastEnd = charaWork.parameterSave.commandSlot_recastTime[lowHotbarSlot1];
-            ushort recastMax = charaWork.parameterTemp.maxCommandRecastTime[lowHotbarSlot1];
+            uint command = charaWork.command[hotbarSlot1];
+            byte category = charaWork.commandCategory[hotbarSlot1];
+            uint recastEnd = charaWork.parameterSave.commandSlot_recastTime[low1];
+            ushort recastMax = charaWork.parameterTemp.maxCommandRecastTime[low1];
 
-            //Move second command's info to first hotbar slot
             charaWork.command[hotbarSlot1] = charaWork.command[hotbarSlot2];
-            charaWork.parameterTemp.maxCommandRecastTime[lowHotbarSlot1] = charaWork.parameterTemp.maxCommandRecastTime[lowHotbarSlot2];
-            charaWork.parameterSave.commandSlot_recastTime[lowHotbarSlot1] = charaWork.parameterSave.commandSlot_recastTime[lowHotbarSlot2];
+            charaWork.commandCategory[hotbarSlot1] = charaWork.commandCategory[hotbarSlot2];
+            charaWork.parameterSave.commandSlot_recastTime[low1] = charaWork.parameterSave.commandSlot_recastTime[low2];
+            charaWork.parameterTemp.maxCommandRecastTime[low1] = charaWork.parameterTemp.maxCommandRecastTime[low2];
 
-            //Move first command's info to second slot
-            charaWork.command[hotbarSlot2] = commandId;
-            charaWork.parameterTemp.maxCommandRecastTime[lowHotbarSlot2] = recastMax;
-            charaWork.parameterSave.commandSlot_recastTime[lowHotbarSlot2] = recastEnd;
+            charaWork.command[hotbarSlot2] = command;
+            charaWork.commandCategory[hotbarSlot2] = category;
+            charaWork.parameterSave.commandSlot_recastTime[low2] = recastEnd;
+            charaWork.parameterTemp.maxCommandRecastTime[low2] = recastMax;
 
-            //Save changes to both slots
-            Database.EquipAbility(this, GetCurrentClassOrJob(), (ushort)(lowHotbarSlot1), 0xA0F00000 ^ charaWork.command[hotbarSlot1], charaWork.parameterSave.commandSlot_recastTime[lowHotbarSlot1]);
-            Database.EquipAbility(this, GetCurrentClassOrJob(), (ushort)(lowHotbarSlot2), 0xA0F00000 ^ charaWork.command[hotbarSlot2], charaWork.parameterSave.commandSlot_recastTime[lowHotbarSlot2]);
-
-            //Update slots on client
-            hotbarSlotsToUpdate.Add(hotbarSlot1);
-            hotbarSlotsToUpdate.Add(hotbarSlot2);
-            updateFlags |= ActorUpdateFlags.Hotbar;
+            SaveHotbarSlot(hotbarSlot1);
+            SaveHotbarSlot(hotbarSlot2);
         }
 
-        public void UnequipAbility(ushort hotbarSlot, bool printMessage = true)
+        //hotbarSlot is 1-based (the Action Setting slot number, as EquipAbilityCommand gets it).
+        //Current-class actions are not unset (the client has no way to set them again).
+        public bool UnequipAbility(ushort hotbarSlot, bool printMessage = true)
         {
+            if (hotbarSlot < 1 || hotbarSlot > 30)
+                return false;
             ushort trueHotbarSlot = (ushort)(hotbarSlot + charaWork.commandBorder - 1);
             uint commandId = charaWork.command[trueHotbarSlot];
-            Database.UnequipAbility(this, hotbarSlot);
+            if (commandId == 0 || IsOwnAction(commandId))
+                return false;
+
             charaWork.command[trueHotbarSlot] = 0;
-            hotbarSlotsToUpdate.Add(trueHotbarSlot);
+            charaWork.commandCategory[trueHotbarSlot] = 0;
+            charaWork.parameterSave.commandSlot_recastTime[hotbarSlot - 1] = 0;
+            charaWork.parameterTemp.maxCommandRecastTime[hotbarSlot - 1] = 0;
+            SaveHotbarSlot(trueHotbarSlot);
 
-            if (printMessage && commandId != 0)
-                SendGameMessage(Server.GetWorldManager().GetActor(), 30604, 0x20, 0, 0xA0F00000 ^ commandId);
-
-            updateFlags |= ActorUpdateFlags.Hotbar;
+            if (printMessage)
+                SendGameMessage(Server.GetWorldManager().GetActor(), 30604, 0x20, (int)hotbarSlot, commandId & 0xFFFF);
+            return true;
         }
 
         //Finds the first hotbar slot with a given commandId.
@@ -2778,8 +3255,26 @@ namespace Meteor.Map.Actors
             return charaWork.parameterSave.commandSlot_recastTime[slot - charaWork.commandBorder];
         }
 
+        private const StatusEffectFlags PreventAllActions =
+            StatusEffectFlags.PreventSpell | StatusEffectFlags.PreventWeaponSkill | StatusEffectFlags.PreventAbility | StatusEffectFlags.PreventAttack;
+
+        // Stun, sleep and petrify: one status that stops every kind of action.
+        public bool IsIncapacitated() => statusEffects.GetStatusEffects().Any(e => (e.GetFlags() & (uint)PreventAllActions) == (uint)PreventAllActions);
+
+        // The client never locks commands for a status, so the server refuses them as they arrive
+        // ("That command cannot be performed right now.").
+        public bool RefuseCommand(StatusEffectFlags prevent)
+        {
+            if (!statusEffects.HasStatusEffectsByFlag(prevent))
+                return false;
+            SendGameMessage(Server.GetWorldManager().GetActor(), 32501, 0x20);
+            return true;
+        }
+
         public override void Cast(uint spellId, uint targetId = 0)
         {
+            if (RefuseCommand(StatusEffectFlags.PreventSpell))
+                return;
             if (aiContainer.CanChangeState())
                 aiContainer.Cast(CurrentArea.FindActorInArea<Character>(targetId == 0 ? currentTarget : targetId), spellId);
             else if (aiContainer.IsCurrentState<MagicState>())
@@ -2792,6 +3287,8 @@ namespace Meteor.Map.Actors
 
         public override void Ability(uint abilityId, uint targetId = 0)
         {
+            if (RefuseCommand(StatusEffectFlags.PreventAbility))
+                return;
             if (aiContainer.CanChangeState())
                 aiContainer.Ability(CurrentArea.FindActorInArea<Character>(targetId == 0 ? currentTarget : targetId), abilityId);
             else
@@ -2801,6 +3298,8 @@ namespace Meteor.Map.Actors
 
         public override void WeaponSkill(uint skillId, uint targetId = 0)
         {
+            if (RefuseCommand(StatusEffectFlags.PreventWeaponSkill))
+                return;
             if (aiContainer.CanChangeState())
                 aiContainer.WeaponSkill(CurrentArea.FindActorInArea<Character>(targetId == 0 ? currentTarget : targetId), skillId);
             else
@@ -2845,6 +3344,13 @@ namespace Meteor.Map.Actors
                 {
                     // That command cannot be performed on an ally.
                     SendGameMessage(Server.GetWorldManager().GetActor(), 32549, 0x20);
+                    return false;
+                }
+
+                // Leve targets can only be engaged by that leve's participants: 50031 "Invalid target."
+                if (target is BattleNpc leveMob && leveMob.leveDirector != null && !leveMob.leveDirector.IsParticipant(this))
+                {
+                    SendGameMessage(Server.GetWorldManager().GetActor(), 50031, 0x20);
                     return false;
                 }
 
@@ -2942,6 +3448,12 @@ namespace Meteor.Map.Actors
         // The first check the command fails, or null when it can be used.
         private string FailedUseGate(Character target, BattleCommand skill, CommandResult error)
         {
+            if (IsRaiseLocked())
+            {
+                error?.SetTextId(32708);
+                return "raiseLocked";
+            }
+
             if (!skill.IsValidMainTarget(this, target, error) || !IsValidTarget(target, skill.mainTarget))
             {
                 // error packet is set in IsValidTarget
@@ -2957,32 +3469,17 @@ namespace Meteor.Map.Actors
                 return "recast";
             }
 
-            if (Utils.XZDistance(positionX, positionZ, target.positionX, target.positionZ) > skill.range)
+            ushort rangeError = CheckRange(target, skill.range, skill.minRange, skill.rangeHeight);
+            if (rangeError != 0)
             {
-                // The target is too far away.
-                error?.SetTextId(32539);
+                error?.SetTextId(rangeError);
                 return "range";
             }
 
-            if (Utils.XZDistance(positionX, positionZ, target.positionX, target.positionZ) < skill.minRange)
+            if (skill.commandType == CommandType.WeaponSkill && IsHostileTo(target) && !FacesTarget(target))
             {
-                // The target is too close.
-                error?.SetTextId(32538);
-                return "minRange";
-            }
-
-            if (target.positionY - positionY > (skill.rangeHeight / 2))
-            {
-                // The target is too far above you.
-                error?.SetTextId(32540);
-                return "above";
-            }
-
-            if (positionY - target.positionY > (skill.rangeHeight / 2))
-            {
-                // The target is too far below you.
-                error?.SetTextId(32541);
-                return "below";
+                error?.SetTextId(32537);
+                return "facing";
             }
 
             if (skill.CalculateMpCost(this) > GetMP())
@@ -3110,17 +3607,114 @@ namespace Meteor.Map.Actors
             return actionList;
         }
 
-        //Equips any abilities for the given classId at the given level. If actionList is not null, adds a "You learn Command" message
+        //Job id -> the base class whose level gates its actions.
+        private static byte ActionClassFor(byte job)
+        {
+            switch (job)
+            {
+                case 15: return CLASSID_PUG;
+                case 16: return CLASSID_GLA;
+                case 17: return CLASSID_MRD;
+                case 18: return CLASSID_ARC;
+                case 19: return CLASSID_LNC;
+                case 26: return CLASSID_THM;
+                case 27: return CLASSID_CNJ;
+                default: return job;
+            }
+        }
+
+        //Puts every learned action of the current class (and, on a job, its base class) on the bar.
+        //The Action Setting menu can't set the current class's own actions, so the server must place
+        //them, including for a class levelled by GM or a missed level-up.
+        public void PlaceLearnedActions()
+        {
+            byte current = GetCurrentClassOrJob();
+            byte baseClass = ActionClassFor(current);
+            int border = charaWork.commandBorder;
+            var learned = new List<BattleCommand>();
+            foreach (BattleCommand command in Server.GetWorldManager().GetAllBattleCommands())
+            {
+                if (command.job == 0 || (command.job != current && command.job != baseClass))
+                    continue;
+                byte classId = ActionClassFor(command.job);
+                if (classId < 1 || classId > charaWork.battleSave.skillLevel.Length || charaWork.battleSave.skillLevel[classId - 1] < command.level)
+                    continue;
+                learned.Add(command);
+            }
+            learned.Sort((a, b) => a.level != b.level ? a.level.CompareTo(b.level) : a.id.CompareTo(b.id));
+            foreach (BattleCommand command in learned)
+            {
+                if (FindFirstCommandSlotById(command.id) < border + 30)
+                    continue;
+                ushort slot = FindFirstCommandSlotById(0);
+                if (slot >= border + 30)
+                    break;
+                EquipAbility(current, command.id, slot, false);
+            }
+        }
+
+        //commandAcquired marks a class action as learned, at element id - 26001; ActionEquipWidget lists
+        //those. Job actions use the base class level.
+        public void RefreshAcquiredCommands(bool send)
+        {
+            ActorPropertyPacketUtil propPacketUtil = send ? new ActorPropertyPacketUtil("charaWork/command", this) : null;
+            bool changed = false;
+            foreach (BattleCommand command in Server.GetWorldManager().GetAllBattleCommands())
+            {
+                int index = command.id - 26001;
+                if (command.job == 0 || index < 0 || index >= charaWork.commandAcquired.Length)
+                    continue;
+                byte classId = ActionClassFor(command.job);
+                if (classId < 1 || classId > charaWork.battleSave.skillLevel.Length)
+                    continue;
+                bool learned = charaWork.battleSave.skillLevel[classId - 1] >= command.level;
+                if (learned != charaWork.commandAcquired[index])
+                {
+                    charaWork.commandAcquired[index] = learned;
+                    propPacketUtil?.AddProperty(String.Format("charaWork.commandAcquired[{0}]", index));
+                    changed = true;
+                }
+            }
+            if (send && changed)
+                QueuePackets(propPacketUtil.Done());
+        }
+
+        //After a level is lowered, takes the current class's actions above it off the loaded bar.
+        //UnequipAbility can't, since these are server-placed.
+        private void RemoveUnlearnedActions()
+        {
+            byte current = GetCurrentClassOrJob();
+            byte baseClass = ActionClassFor(current);
+            for (ushort slot = charaWork.commandBorder; slot < charaWork.commandBorder + 30; slot++)
+            {
+                BattleCommand command = Server.GetWorldManager().GetBattleCommand(charaWork.command[slot] & 0xFFFF);
+                if (command == null || command.job == 0 || (command.job != current && command.job != baseClass))
+                    continue;
+                byte classId = ActionClassFor(command.job);
+                if (classId < 1 || classId > charaWork.battleSave.skillLevel.Length || charaWork.battleSave.skillLevel[classId - 1] >= command.level)
+                    continue;
+                ushort low = (ushort)(slot - charaWork.commandBorder);
+                charaWork.command[slot] = 0;
+                charaWork.commandCategory[slot] = 0;
+                charaWork.parameterSave.commandSlot_recastTime[low] = 0;
+                charaWork.parameterTemp.maxCommandRecastTime[low] = 0;
+                SaveHotbarSlot(slot);
+            }
+        }
+
+        //Marks the level's actions learned and places them on the loaded bar; other bars get them when
+        //loaded. If actionList is not null, adds a "You learn Command" message.
         private void EquipAbilitiesAtLevel(byte classId, short level, List<CommandResult> actionList = null)
         {
-            //If there's any abilites that unlocks at this level, equip them.
+            RefreshAcquiredCommands(true);
+            byte current = GetCurrentClassOrJob();
+            if (classId == current || classId == ActionClassFor(current))
+                PlaceLearnedActions();
+
             List<ushort> commandIds = Server.GetWorldManager().GetBattleCommandIdByLevel(classId, level);
             foreach (ushort commandId in commandIds)
             {
-                EquipAbilityInFirstOpenSlot(classId, commandId, false);
                 byte jobId = ConvertClassIdToJobId(classId);
-                if (jobId != classId)
-                    EquipAbilityInFirstOpenSlot(jobId, commandId, false);
 
                 //33926: You learn [command].
                 if (actionList != null)
@@ -3159,7 +3753,7 @@ namespace Meteor.Map.Actors
             }
         }
 
-        // Lowering a level doesn't unlearn actions.
+        // Lowering a level takes the actions above it off the loaded bar.
         public List<CommandResult> SetClassLevel(byte classId, short level)
         {
             List<CommandResult> actionList = new List<CommandResult>();
@@ -3183,6 +3777,9 @@ namespace Meteor.Map.Actors
             {
                 charaWork.battleSave.skillLevel[classId - 1] = level;
                 questStateManager.UpdateLevel(GetHighestLevel());
+                RefreshAcquiredCommands(true);
+                if (classId == GetCurrentClassOrJob() || classId == ActionClassFor(GetCurrentClassOrJob()))
+                    RemoveUnlearnedActions();
                 if (current)
                 {
                     charaWork.parameterSave.state_mainSkillLevel = level;
@@ -3236,10 +3833,28 @@ namespace Meteor.Map.Actors
             return jobId;
         }
 
+        // Retail sends this before the warp-begin of every zone change it starts (an instance raid's
+        // entry: 0x10), ahead of the director kick.
+        public void SendWarpLock(int spawnType)
+        {
+            QueuePacket(SetPlayerTimerPacket.BuildPacket(Id, SetPlayerTimerPacket.CODE_WARP_LOCK, spawnType));
+        }
+
+        // A job-only item (a relic weapon): the class can't use it, the class's job can.
+        public bool IsJobOnlyItem(InventoryItem item, byte classId)
+        {
+            if (item?.itemData == null)
+                return false;
+            int key = item.itemData.compatibility;
+            byte jobId = ConvertClassIdToJobId(classId);
+            return jobId != classId && Server.GetItemCompatibility(key, classId) == 0 && Server.GetItemCompatibility(key, jobId) > 0;
+        }
+
         public void SetCurrentJob(byte jobId)
         {
             currentJob = jobId;
             BroadcastPacket(SetCurrentJobPacket.BuildPacket(Id, jobId), true);
+            Database.SavePlayerCurrentClass(this);
             Database.LoadHotbar(this);
             SendCharaExpInfo();
         }
@@ -3275,10 +3890,17 @@ namespace Meteor.Map.Actors
             //If we're starting or continuing a combo chain, add the status effect and combo cost bonus
             if (comboIds[0] != 0)
             {
-                StatusEffect comboEffect = new StatusEffect(this, Server.GetWorldManager().GetStatusEffect((uint)StatusEffectId.Combo));
-                comboEffect.SetDuration(13);
-                comboEffect.SetOverwritable(1);
-                statusEffects.AddStatusEffect(comboEffect, this);
+                // Refreshed, not overwritten: an overwrite runs Combo's onLose, which clears the chain just set.
+                StatusEffect current = statusEffects.GetStatusEffectById((uint)StatusEffectId.Combo);
+                if (current != null)
+                    current.RefreshTime();
+                else
+                {
+                    StatusEffect comboEffect = new StatusEffect(this, Server.GetWorldManager().GetStatusEffect((uint)StatusEffectId.Combo));
+                    comboEffect.SetDuration(13);
+                    comboEffect.SetOverwritable(1);
+                    statusEffects.AddStatusEffect(comboEffect, this);
+                }
                 playerWork.comboCostBonusRate = 1;
             }
             //Otherwise we're ending a combo, remove the status
@@ -3766,5 +4388,48 @@ namespace Meteor.Map.Actors
             otherTrader = null;
         }
 
+
+        // Item recast per gamedata_items.recastGroup: every medicine shares one timer, food another.
+        // Not saved across logout.
+        private readonly Dictionary<byte, DateTime> itemRecastReady = new Dictionary<byte, DateTime>();
+
+        public double GetItemRecastRemaining(byte recastGroup)
+        {
+            if (!itemRecastReady.TryGetValue(recastGroup, out DateTime ready))
+                return 0;
+            return Math.Max(0, (ready - GameClock.Now).TotalSeconds);
+        }
+
+        public void SetItemRecast(byte recastGroup, float seconds)
+        {
+            if (seconds > 0)
+                itemRecastReady[recastGroup] = GameClock.Now.AddSeconds(seconds);
+        }
+
+        public void UseItem(ushort package, ushort slot)
+        {
+            UseItem(package, slot, null);
+        }
+
+        // Only scripted consumables act on the target the client sent; the rest are self only.
+        public void UseItem(ushort package, ushort slot, Character target)
+        {
+            InventoryItem item = GetItemPackage(package)?.GetItemAtSlot(slot);
+            if (item == null || !aiContainer.CanChangeState())
+            {
+                SendGameMessage(Server.GetWorldManager().GetActor(), ItemState.TEXT_CANNOT_USE_ITEM, 0x20, (object)(int)ItemState.COMMAND_USE_ITEM);
+                return;
+            }
+            aiContainer.ChangeState(new ItemState(this, target ?? this, package, slot, item.itemId));
+        }
+
+        public bool UseItemById(uint itemId)
+        {
+            InventoryItem item = GetItemPackage(ItemPackage.NORMAL)?.GetItemByCatelogId(itemId);
+            if (item == null)
+                return false;
+            UseItem(ItemPackage.NORMAL, item.slot);
+            return true;
+        }
     }
 }

@@ -1,17 +1,17 @@
-require("Global");
-require("Ability");
+require("Global")
+require("Ability")
 
 function onAbilityPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onAbilityStart(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    action.amount = skill.basePotency;
-    
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	action.amount = skill.basePotency
+
+	--DoAction handles rates, buffs, dealing damage
+	action:DoAction(caster, target, skill, actionContainer)
+end

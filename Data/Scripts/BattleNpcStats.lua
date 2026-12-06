@@ -1,6 +1,6 @@
-require("Global");
-require("Battle/Stats");
+require("Global")
+require("Battle/Stats")
 
 function onCalculateBaseStats(mob)
-	stats.applyMobBaseStats(mob);
+	stats.applyMobBaseStats(mob)
 end

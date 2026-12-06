@@ -1,13 +1,9 @@
 --[[
-
-EmoteStandardCommand Script
-
 Returns the correct animation and log description when an emote is activated.
-If 'motion' parameter is used, it returns the blank description id 10105
-
+If 'motion' parameter is used, it returns the blank description id 10105.
 --]]
 
-emoteTable = {
+local emoteTable = {
 	[101] = {animId = 1, descId = 21001}, --Surprised
 	[102] = {animId = 2, descId = 21011}, --Angry
 	[103] = {animId = 3, descId = 21021}, --Furious
@@ -30,7 +26,7 @@ emoteTable = {
 	[120] = {animId = 20, descId = 21191}, --Chuckle
 	[121] = {animId = 21, descId = 21201}, --Laugh
 	[122] = {animId = 22, descId = 21211}, --Lookout
-	[123] = {animId = 23, descId = 21221}, --Me 
+	[123] = {animId = 23, descId = 21221}, --Me
 	[124] = {animId = 24, descId = 21231}, --No
 	[125] = {animId = 25, descId = 21241}, --Deny
 	[126] = {animId = 26, descId = 21251}, --Panic
@@ -63,28 +59,29 @@ emoteTable = {
 	[154] = {animId = 46, descId = 10105}, --Air Quotes
 	[155] = {animId = 54, descId = 21442}, --Pray
 	[156] = {animId = 55, descId = 21445}, --Fire Dance
-};
+}
 
 
 function onEventStarted(player, actor, eventType, triggerName, emoteId, showText, arg2, arg3, targetId)
+	local emote
 
-	if (targetId == nil) then
-		targetId = 0;
+	if targetId == nil then
+		targetId = 0
 	end
-    
-	if (player:GetState() == 0 or player:GetState() == 11 or player:GetState() == 13) then	
-		emote = emoteTable[emoteId];		
-		if (emote ~= nil) then
-            if showText == 1 then
-                player:DoEmote(targetId, emote.animId, emote.descId);
-            else
-                player:DoEmote(targetId, emote.animId, 10105);
-            end
+
+	if player:GetState() == 0 or player:GetState() == 11 or player:GetState() == 13 then
+		emote = emoteTable[emoteId]
+		if emote ~= nil then
+			if showText == 1 then
+				player:DoEmote(targetId, emote.animId, emote.descId)
+			else
+				player:DoEmote(targetId, emote.animId, 10105)
+			end
 		else
-			player:SendMessage(0x20, "", string.format("Not implemented; EmoteId: %d", emoteId));
+			player:SendMessage(0x20, "", string.format("Not implemented; EmoteId: %d", emoteId))
 		end
 	end
-    
-	player:EndEvent();
-	
+
+	player:EndEvent()
+
 end

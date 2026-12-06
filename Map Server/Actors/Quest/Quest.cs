@@ -97,6 +97,13 @@ namespace Meteor.Map.Actors.QuestNS
             return questState != null;
         }
 
+        // Local (passive, crafting) leves are quest ids 120001-121023.
+        public bool IsCraftPassiveGuildleve()
+        {
+            uint id = GetQuestId();
+            return id > 120000 && id < 121024;
+        }
+
         public bool IsMainScenario()
         {
             uint id = GetQuestId();
@@ -186,6 +193,18 @@ namespace Meteor.Map.Actors.QuestNS
         public void OnTalk(Player caller, Npc npc)
         {
             LuaEngine.GetInstance().CallLuaFunction(caller, this, "onTalk", true, npc);
+        }
+
+        // Parley belongs to the quest that owns the target; one without an onParley can't be parleyed.
+        public void OnParley(Player caller, Npc npc)
+        {
+            if (LuaEngine.GetInstance().ScriptDefinesFunction(this, "onParley"))
+            {
+                LuaEngine.GetInstance().CallLuaFunction(caller, this, "onParley", false, npc);
+                return;
+            }
+            caller.SendGameMessage(Server.GetWorldManager().GetActor(), 40428, 0x20, 0, 0, npc);
+            caller.EndEvent();
         }
 
         public void OnEmote(Player caller, Npc npc, string triggerName)

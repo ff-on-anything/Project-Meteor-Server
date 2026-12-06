@@ -2,7 +2,7 @@
 
 require("Battle/Stats")
 
-local M = modifiersGlobal
+local M = Modifier
 
 -- A naked player with no equipment. points: STR, VIT, DEX, INT, MND, PIE allotted.
 local function nakedPlayer(classId, level, tribeId, points)
@@ -11,6 +11,7 @@ local function nakedPlayer(classId, level, tribeId, points)
     function p:GetLevel() return level end
     function p:IsPlayer() return true end
     function p:GetEquipment() return nil end
+    function p:HasBonusAllotment() return true end
     function p:GetBonusPoint(_, i) return points[i + 1] or 0 end
     function p:SetBaseStat(id, v) self.base[id] = v end
     return p

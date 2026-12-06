@@ -20,10 +20,7 @@ namespace Meteor.Map.Tests.Formulas
 
         // Gaps known today. Fixing one fails the test until it is taken off the list.
         private static readonly HashSet<long> StatusMissing = new HashSet<long> { 27102, 27148, 27180, 27318, 27340, 27341, 27344 };
-        private static readonly HashSet<string> ScriptMissing = new HashSet<string>
-        {
-            "spinning_heel", "antagonize", "mighty_strikes", "refill", "sleepga", "presence_of_mind", "benediction",
-        };
+        private static readonly HashSet<string> ScriptMissing = new HashSet<string>();
 
         private static IEnumerable<string[]> Reference()
         {

@@ -1,26 +1,19 @@
+require("Global")
+
 --[[
-
-PopulaceBranchVendor Script
-
-Functions:
-
-eventTalkWelcome(player) - Starts talk turn and 
-eventSearchItemAsk(nil, stopSearchingItemId) - 
-eventTalkStepBreak() - Finishes the talk turn.
-
+Branch vendor: greets, opens the item search, then ends the talk.
+eventSearchItemAsk(nil, stopSearchingItemId) is the client's search menu.
 --]]
 
-require ("Global")
-
 function init(npc)
-	return false, false, 0, 0;	
+	return false, false, 0, 0
 end
 
 function onEventStarted(player, npc, triggerName)
-	
-	callClientFunction(player, "eventTalkWelcome", player);	
-	callClientFunction(player, "eventSearchItemAsk", nil, 0);	
-	callClientFunction(player, "eventTalkStepBreak", player);	
-	player:EndEvent();
-	
+
+	callClientFunction(player, "eventTalkWelcome", player)
+	callClientFunction(player, "eventSearchItemAsk", nil, 0)
+	callClientFunction(player, "eventTalkStepBreak", player)
+	player:EndEvent()
+
 end

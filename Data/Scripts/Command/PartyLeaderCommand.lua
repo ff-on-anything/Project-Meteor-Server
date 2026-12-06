@@ -1,23 +1,19 @@
 --[[
-
-PartyLeaderCommand Script
-
-Handles requesting to change party leader and various errors.
-
+Hands party leadership to another member, by name or actor id.
 --]]
 
 function onEventStarted(player, actor, eventType, eventName, name, arg2, arg3, arg4, actorId)
-	worldMaster = GetWorldMaster();		
-	
-	if (player:IsPartyLeader()) then
-		if (name == nil) then
-			player:PartyPromote(actorId);
+	worldMaster = GetWorldMaster()
+
+	if player:IsPartyLeader() then
+		if name == nil then
+			player:PartyPromote(actorId)
 		else
-			player:PartyPromote(name);
+			player:PartyPromote(name)
 		end
 	else
-		player:SendGameMessage(player, worldMaster, 30540, 0x20);
+		player:SendGameMessage(player, worldMaster, 30540, 0x20)
 	end
-	
-	player:EndEvent();
+
+	player:EndEvent()
 end

@@ -1,18 +1,25 @@
-require("Global");
-require("Magic");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Fire damage around the target. Starts the Fira combo.
+--]]
+
+local params = {
+	magnitude = 950,
+	stats = { [Modifier.Intelligence] = 0.5 },
+	status = "none",
+}
 
 function onMagicPrepare(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onMagicStart(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	actions.attackSpell(caster, target, skill, action, actionContainer, params)
+end

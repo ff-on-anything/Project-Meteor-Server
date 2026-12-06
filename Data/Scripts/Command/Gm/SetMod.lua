@@ -1,9 +1,9 @@
-require("Global");
+require("Global")
 
 properties = {
-    permissions = 0,
-    parameters = "ss",
-    description =
+	permissions = 0,
+	parameters = "ss",
+	description =
 [[
 Sets a modifier of player
 !setmod <modId> <modVal> |
@@ -11,8 +11,8 @@ Sets a modifier of player
 }
 
 function onTrigger(player, argc, modId, modVal)
-    local sender = "[setmod] ";
-    local mod = tonumber(modId)
-    local val = tonumber(modVal)
-    player:SetMod(mod, val);
-end;
+	local sender = "[setmod] "
+	local mod = tonumber(modId)
+	local val = tonumber(modVal)
+	player:SetMod(mod, val)
+end

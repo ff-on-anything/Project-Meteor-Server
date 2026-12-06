@@ -27,5 +27,5 @@ Faction.relate("Neutral", { "Player", "PlayerAlly", "Monster" }, "ignore")
 
 -- Beast tribes and wild monsters leave each other alone.
 for _, tribe in ipairs({ "Kobold", "Ixal", "Amaljaa", "Sylph", "Goblin" }) do
-    Faction.relate("Monster", tribe, "ignore")
+	Faction.relate("Monster", tribe, "ignore")
 end

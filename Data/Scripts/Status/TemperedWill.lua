@@ -1,9 +1,9 @@
 require("Modifiers")
 
 function onGain(owner, effect, actionContainer)
-    owner:AddMod(modifiersGlobal.KnockbackImmune, 1);
+	owner:AddMod(Modifier.KnockbackImmune, 1)
 end
 
 function onLose(owner, effect, actionContainer)
-    owner:SubtractMod(modifiersGlobal.KnockbackImmune, 1);
+	owner:SubtractMod(Modifier.KnockbackImmune, 1)
 end

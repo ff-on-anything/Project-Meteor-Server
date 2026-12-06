@@ -19,12 +19,12 @@ along with Project Meteor Server. If not, see <https:www.gnu.org/licenses/>.
 ===========================================================================
 */
 
+using Meteor.Common;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using Meteor.Map.Actors;
 using Meteor.Map.Scripting;
-using Meteor.Common;
 
 namespace Meteor.Map.actors.chara.ai
 {
@@ -111,6 +111,9 @@ namespace Meteor.Map.actors.chara.ai
             if (target == null || target == owner || !Allows(target) || HasHateForTarget(target))
                 return;
             hateList.Add(target, new HateEntry(target, 1, 0, true));
+            EmitChange(target, 0);
+            if (target is Player player && owner.IsAlive())
+                player.StartBattleMusic();
             if (owner is BattleNpc bnpc)
                 bnpc.OnHateAdded(target);
         }
@@ -128,32 +131,47 @@ namespace Meteor.Map.actors.chara.ai
             }
             if (enmity > 0 && hateList.TryGetValue(target, out var entry))
                 entry.cumulativeEnmity = Math.Max(entry.cumulativeEnmity, enmity);
+            EmitChange(target, 0);
         }
 
-        // Hate from a linked pull: the mob fights but stays unclaimed (orange) until it is hit.
-        public void AddLinkHate(Character target)
-        {
-            if (!HasHateForTarget(target))
-            {
-                hateList.Add(target, new HateEntry(target, 1, 0, true));
-
-                if (owner is BattleNpc bnpc)
-                    bnpc.OnLinkHateAdded();
-            }
-        }
-
+        // A negative change lowers enmity (Chameleon, Freeze) but never adds someone to the list.
         public void UpdateHate(Character target, int damage)
         {
+            if (damage <= 0 && !HasHateForTarget(target))
+                return;
             if (HasHateForTarget(target) && damage > 0 && owner is BattleNpc bnpc)
                 bnpc.OnHateAdded(target);
             AddBaseHate(target);
-            if (hateList.TryGetValue(target, out var entry))
-            {
-                entry.cumulativeEnmity += (uint)Math.Max(0, damage);
-                if (Telemetry.On)
-                    Telemetry.Emit("enmity.change", owner.Id, target.Id, ("delta", damage), ("cumulative", entry.cumulativeEnmity),
-                        ("volatile", entry.volatileEnmity), ("top", GetMostHatedTarget()?.Id ?? 0));
-            }
+            if (!hateList.TryGetValue(target, out var entry))
+                return;
+            long enmity = Math.Clamp((long)entry.cumulativeEnmity + damage, 0, uint.MaxValue);
+            entry.cumulativeEnmity = (uint)enmity;
+            ApplySpreadCap();
+            EmitChange(target, damage);
+        }
+
+        private void EmitChange(Character target, int delta)
+        {
+            if (!Telemetry.On || !hateList.TryGetValue(target, out var entry))
+                return;
+            Telemetry.Emit("enmity.change", owner.Id, target.Id, ("delta", delta), ("cumulative", entry.cumulativeEnmity),
+                ("volatile", entry.volatileEnmity), ("top", GetMostHatedTarget()?.Id ?? 0));
+        }
+
+        // Nobody holds more than 27000 enmity over the lowest entry; the excess is dropped.
+        public const uint ENMITY_SPREAD_CAP = 27000;
+
+        private void ApplySpreadCap()
+        {
+            if (hateList.Count < 2)
+                return;
+            uint lowest = uint.MaxValue;
+            foreach (var e in hateList.Values)
+                lowest = Math.Min(lowest, e.cumulativeEnmity);
+            ulong cap = (ulong)lowest + ENMITY_SPREAD_CAP;
+            foreach (var e in hateList.Values)
+                if (e.cumulativeEnmity > cap)
+                    e.cumulativeEnmity = (uint)cap;
         }
 
         public void ClearHate(Character target = null)
@@ -173,11 +191,32 @@ namespace Meteor.Map.actors.chara.ai
             return hateList;
         }
 
+        private Dictionary<uint, uint> snapshot;
+
+        // Remembers each entry's enmity while the owner leaves the fight for a scripted move.
+        public void Snapshot()
+        {
+            snapshot = hateList.Values.ToDictionary(e => e.actor.Id, e => e.cumulativeEnmity);
+        }
+
+        // Puts each remembered entry back, so enmity gained while the owner was out of reach doesn't
+        // pick its next target.
+        public void Restore()
+        {
+            if (snapshot == null)
+                return;
+            foreach (var e in hateList.Values)
+                if (snapshot.TryGetValue(e.actor.Id, out uint was))
+                    e.cumulativeEnmity = was;
+            snapshot = null;
+        }
+
         public bool HasHateForTarget(Character target)
         {
             return target != null && hateList.ContainsKey(target);
         }
 
+        // Drops entries for actors that died, left the area or are no longer valid foes.
         public void Prune(Character self)
         {
             foreach (var c in hateList.Keys.ToList())
@@ -205,7 +244,8 @@ namespace Meteor.Map.actors.chara.ai
                     foreach (var w in weights)
                         if (entry.actor.HasTag(w.Key))
                             score *= w.Value;
-                if (score > best)
+                // An entry reduced to 0 still counts, so the list keeps a target.
+                if (target == null || score > best)
                 {
                     best = score;
                     target = entry.actor;

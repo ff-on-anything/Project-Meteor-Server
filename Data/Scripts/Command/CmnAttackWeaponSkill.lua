@@ -1,14 +1,10 @@
-require ("Global")
+require("Global")
 
 --[[
-
-CmnAttackWeaponSkill Script
-
-Finds the correct weaponskill subscript to fire when a weaponskill actor is activated.
-
+Finds the weapon skill subscript to run when a weapon skill actor fires.
 --]]
 
-local function handleTEST(player)
+local function handleTest(player)
 end
 
 local weaponskillHandlers = {
@@ -124,21 +120,21 @@ local weaponskillHandlers = {
 	[0xA0F070EA] = nil
 }
 
-function onEventStarted(player, command, eventType, eventName)			
-	
+function onEventStarted(player, command, eventType, eventName)
+
 	--Are they in active mode?
-	if (player:GetState() != 2) then
-		player:SendGameMessage(GetWorldMaster(), 32503, 0x20);
-		player:EndEvent();
-		return;
+	if player:GetState() ~= 2 then
+		player:SendGameMessage(GetWorldMaster(), 32503, 0x20)
+		player:EndEvent()
+		return
 	end
-	
-	if (weaponskillHandlers[command.Id] ~= nil) then
-		weaponskillHandlers[command.Id](player);
+
+	if weaponskillHandlers[command.Id] ~= nil then
+		weaponskillHandlers[command.Id](player)
 	else
-		player:SendMessage(0x20, "", "That weaponskill is not implemented yet.");
-	end	
-	
-	player:EndEvent();	
-	
+		player:SendMessage(0x20, "", "That weaponskill is not implemented yet.")
+	end
+
+	player:EndEvent()
+
 end

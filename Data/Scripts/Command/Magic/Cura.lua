@@ -1,22 +1,24 @@
-require("Global");
-require("Magic");
-require("Modifiers");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Heals a large portion of the target's HP. Uses the shared heal formula, so crits, Cleric Stance
+and heal enmity apply.
+--]]
+
+local params = {
+	magnitude = 2000,
+}
 
 function onMagicPrepare(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onMagicStart(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --http://forum.square-enix.com/ffxiv/threads/41900-White-Mage-A-Guide
-    --2.5 HP per Healing Magic Potency
-    --0.5 HP per MND
-    --this is WITH WHM AF chest, don't know formula without AF. AF seems to increase healing by 7-10%?
-    action.amount = 2.5 * caster:GetMod(modifiersGlobal.HealingMagicPotency) + 0.5 * (caster:GetMod(modifiersGlobal.Mind));
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	actions.healSpell(caster, target, skill, action, actionContainer, params)
+end

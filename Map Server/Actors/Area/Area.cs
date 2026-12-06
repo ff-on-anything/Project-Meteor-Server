@@ -39,6 +39,8 @@ namespace Meteor.Map.Actors
         public ushort RegionId { get; private set; }
         public bool isIsolated, canStealth, isInn, canRideChocobo, isInstanceRaid;
         public ushort weatherNormal, weatherCommon, weatherRare;
+        // A fixed weather sent with every zone-in (an instance raid's sky); 0 sends clear.
+        public ushort zoneInWeather;
         public ushort bgmDay, bgmNight, bgmBattle;
 
         protected string classPath;
@@ -225,33 +227,25 @@ namespace Meteor.Map.Actors
 
         public void AddActorToZone(Actor actor)
         {
+            AddActorToZone(actor, true);
+        }
+
+        // A seamless crossing passes false: the player never left the map, so Lua temp vars stay.
+        public void AddActorToZone(Actor actor, bool resetTempVars)
+        {
             lock (mActorList)
             {
-                if (actor is Character)
+                if (resetTempVars && actor is Character)
                     ((Character)actor).ResetTempVars();
 
                 if (!mActorList.ContainsKey(actor.Id))
                     mActorList.Add(actor.Id, actor);
 
-
-                int gridX = (int)actor.positionX / boundingGridSize;
-                int gridY = (int)actor.positionZ / boundingGridSize;
-
-                gridX += halfWidth;
-                gridY += halfHeight;
-
-                //Boundries
-                if (gridX < 0)
-                    gridX = 0;
-                if (gridX >= numXBlocks)
-                    gridX = numXBlocks - 1;
-                if (gridY < 0)
-                    gridY = 0;
-                if (gridY >= numYBlocks)
-                    gridY = numYBlocks - 1;
-
                 lock (mActorBlock)
-                    mActorBlock[gridX, gridY].Add(actor);
+                {
+                    RemoveFromGrid(actor);
+                    AddToGrid(actor, GetGridCellX(actor.positionX), GetGridCellY(actor.positionZ));
+                }
             }
         }
 
@@ -261,70 +255,120 @@ namespace Meteor.Map.Actors
                 lock (mActorList)
                 {
                     mActorList.Remove(actor.Id);
-
-                    int gridX = (int)actor.positionX / boundingGridSize;
-                    int gridY = (int)actor.positionZ / boundingGridSize;
-
-                    gridX += halfWidth;
-                    gridY += halfHeight;
-
-                    //Boundries
-                    if (gridX < 0)
-                        gridX = 0;
-                    if (gridX >= numXBlocks)
-                        gridX = numXBlocks - 1;
-                    if (gridY < 0)
-                        gridY = 0;
-                    if (gridY >= numYBlocks)
-                        gridY = numYBlocks - 1;
-
-                    lock (mActorBlock)
-                        mActorBlock[gridX, gridY].Remove(actor);
+                    RemoveFromGrid(actor);
                 }
         }
 
-        public void UpdateActorPosition(Actor actor)
+        // A merged actor (actor.zone2, seamless boundaries) is listed here too, filed at the cell its
+        // real area records in actor.gridCellX/Y (every area uses the same grid). These never touch
+        // actor.gridCellX/Y: those belong to CurrentArea.
+        public void AddMergedActor(Actor actor)
         {
-            int gridX = (int)actor.positionX / boundingGridSize;
-            int gridY = (int)actor.positionZ / boundingGridSize;
+            lock (mActorList)
+            {
+                if (!mActorList.ContainsKey(actor.Id))
+                    mActorList.Add(actor.Id, actor);
+                lock (mActorBlock)
+                {
+                    int gx = GetGridCellX(actor.positionX), gy = GetGridCellY(actor.positionZ);
+                    if (!mActorBlock[gx, gy].Contains(actor))
+                        mActorBlock[gx, gy].Add(actor);
+                }
+            }
+        }
 
-            gridX += halfWidth;
-            gridY += halfHeight;
+        public void RemoveMergedActor(Actor actor)
+        {
+            lock (mActorList)
+            {
+                mActorList.Remove(actor.Id);
+                lock (mActorBlock)
+                {
+                    bool found = false;
+                    if (actor.gridCellX >= 0 && actor.gridCellX < numXBlocks && actor.gridCellY >= 0 && actor.gridCellY < numYBlocks)
+                        found = mActorBlock[actor.gridCellX, actor.gridCellY].RemoveAll(a => a == actor) > 0;
+                    if (!found)
+                    {
+                        for (int gx = 0; gx < numXBlocks; gx++)
+                            for (int gy = 0; gy < numYBlocks; gy++)
+                                mActorBlock[gx, gy].RemoveAll(a => a == actor);
+                    }
+                }
+            }
+        }
 
-            //Boundries
-            if (gridX < 0)
-                gridX = 0;
-            if (gridX >= numXBlocks)
-                gridX = numXBlocks - 1;
-            if (gridY < 0)
-                gridY = 0;
-            if (gridY >= numYBlocks)
-                gridY = numYBlocks - 1;
-
-            int gridOldX = (int)actor.oldPositionX / boundingGridSize;
-            int gridOldY = (int)actor.oldPositionZ / boundingGridSize;
-
-            gridOldX += halfWidth;
-            gridOldY += halfHeight;
-
-            //Boundries
-            if (gridOldX < 0)
-                gridOldX = 0;
-            if (gridOldX >= numXBlocks)
-                gridOldX = numXBlocks - 1;
-            if (gridOldY < 0)
-                gridOldY = 0;
-            if (gridOldY >= numYBlocks)
-                gridOldY = numYBlocks - 1;
-
-            //Still in same block
-            if (gridX == gridOldX && gridY == gridOldY)
-                return;
-
+        public void MoveMergedActorCell(Actor actor, int oldCellX, int oldCellY)
+        {
             lock (mActorBlock)
             {
-                mActorBlock[gridOldX, gridOldY].Remove(actor);
-                mActorBlock[gridX, gridY].Add(actor);
+                if (oldCellX >= 0 && oldCellX < numXBlocks && oldCellY >= 0 && oldCellY < numYBlocks)
+                    mActorBlock[oldCellX, oldCellY].RemoveAll(a => a == actor);
+                if (actor.gridCellX >= 0 && actor.gridCellX < numXBlocks && actor.gridCellY >= 0 && actor.gridCellY < numYBlocks
+                    && !mActorBlock[actor.gridCellX, actor.gridCellY].Contains(actor))
+                    mActorBlock[actor.gridCellX, actor.gridCellY].Add(actor);
+            }
+        }
+
+        // The actor keeps the cell it is filed in. Working it out again from the old position went
+        // wrong after teleports, respawns and several moves in one tick, leaving ghost and missing actors.
+        public void UpdateActorPosition(Actor actor)
+        {
+            int gridX = GetGridCellX(actor.positionX);
+            int gridY = GetGridCellY(actor.positionZ);
+            if (gridX == actor.gridCellX && gridY == actor.gridCellY)
+                return;
+            int oldCellX = actor.gridCellX, oldCellY = actor.gridCellY;
+            lock (mActorBlock)
+            {
+                RemoveFromGrid(actor);
+                AddToGrid(actor, gridX, gridY);
+            }
+
+            Area merged = actor.zone2;
+            if (merged != null && merged != this && actor.CurrentArea == this)
+                merged.MoveMergedActorCell(actor, oldCellX, oldCellY);
+        }
+
+        private int GetGridCellX(float x)
+        {
+            int gridX = (int)x / boundingGridSize + halfWidth;
+            return gridX < 0 ? 0 : (gridX >= numXBlocks ? numXBlocks - 1 : gridX);
+        }
+
+        private int GetGridCellY(float z)
+        {
+            int gridY = (int)z / boundingGridSize + halfHeight;
+            return gridY < 0 ? 0 : (gridY >= numYBlocks ? numYBlocks - 1 : gridY);
+        }
+
+        private void AddToGrid(Actor actor, int gridX, int gridY)
+        {
+            lock (mActorBlock)
+            {
+                if (!mActorBlock[gridX, gridY].Contains(actor))
+                    mActorBlock[gridX, gridY].Add(actor);
+                actor.gridCellX = gridX;
+                actor.gridCellY = gridY;
+            }
+        }
+
+        // The recorded cell is checked first; the full scan only runs when the actor was filed somewhere
+        // else (a cell another area recorded).
+        private void RemoveFromGrid(Actor actor)
+        {
+            lock (mActorBlock)
+            {
+                bool found = false;
+                if (actor.gridCellX >= 0 && actor.gridCellX < numXBlocks && actor.gridCellY >= 0 && actor.gridCellY < numYBlocks)
+                    found = mActorBlock[actor.gridCellX, actor.gridCellY].RemoveAll(a => a == actor) > 0;
+                if (!found)
+                {
+                    for (int gx = 0; gx < numXBlocks; gx++)
+                        for (int gy = 0; gy < numYBlocks; gy++)
+                            mActorBlock[gx, gy].RemoveAll(a => a == actor);
+                }
+                actor.gridCellX = -1;
+                actor.gridCellY = -1;
             }
         }
 
@@ -592,20 +636,25 @@ namespace Meteor.Map.Actors
             if (isIsolated)
                 return;
 
-            List<Actor> aroundActor = GetActorsAroundActor(actor, 50);
-            foreach (Actor a in aroundActor)
-            {                
-                if (a is Player)
-                {
-                    if (isIsolated)
-                        continue;
-
-                    SubPacket clonedPacket = new SubPacket(packet, a.Id);
-                    Player p = (Player)a;                        
-                    p.QueuePacket(clonedPacket);
-                }
-            }            
+            List<Player> aroundActor = GetActorsAroundActor<Player>(actor, 50);
+            Area merged = actor.zone2;
+            if (merged != null && merged != this && actor.CurrentArea == this && !merged.isIsolated)
+            {
+                foreach (Player p in merged.GetActorsAroundActor<Player>(actor, 50))
+                    if (!aroundActor.Contains(p))
+                        aroundActor.Add(p);
+            }
+            // A client keeps an actor spawned until its player's next instance update, which runs when the
+            // player moves. A player standing still while the actor walks past 50 still draws it, so it
+            // still needs the actor's moves, death and despawn.
+            foreach (Player p in GetActorsAroundActor<Player>(actor, SPAWNED_REACH))
+                if (!aroundActor.Contains(p) && p.playerSession != null && p.playerSession.HasSpawned(actor))
+                    aroundActor.Add(p);
+            foreach (Player p in aroundActor)
+                p.QueuePacket(new SubPacket(packet, p.Id));
         }
+
+        private const int SPAWNED_REACH = 150;
 
         public void BroadcastPacketAroundPoint(float x, float y, SubPacket packet)
         {
@@ -627,6 +676,11 @@ namespace Meteor.Map.Actors
             }
         }
 
+        public IEnumerable<SpawnLocation> GetSpawnLocations()
+        {
+            return mSpawnLocations;
+        }
+
         public void SpawnActor(SpawnLocation location)
         {
             lock (mActorList)
@@ -638,7 +692,8 @@ namespace Meteor.Map.Actors
 
                 Npc npc = new Npc(AllocateActorNumber(), actorClass, location.uniqueId, this, location.x, location.y, location.z, location.rot, 0, location.motionPack, null, location.mapObjLayoutId, location.mapObjInstanceId);
 
-                npc.LoadEventConditions(actorClass.eventConditions);
+                npc.LoadEventConditions(location.eventConditions ?? actorClass.eventConditions);
+                npc.questGates = location.questGates;
 
                 AddActorToZone(npc);
             }
@@ -688,6 +743,79 @@ namespace Meteor.Map.Actors
                 return npc;
             }
         }
+
+        #region Leve actors
+        // Leve monsters and objects get actor numbers from their own range so they never collide
+        // with the zone's numbering (mActorList.Count + 1 is reused after removals). Npc ids are
+        // 4 << 28 | zone << 19 | (n + 5); n stays below 2^19.
+        private const int LEVE_ACTOR_NUMBER_FIRST = 0x60000;
+        private const int LEVE_ACTOR_NUMBER_LAST = 0x7FF00;
+        private int nextLeveActorNumber = LEVE_ACTOR_NUMBER_FIRST;
+
+        public int AllocateLeveActorNumber()
+        {
+            lock (mActorList)
+            {
+                for (int tries = 0; tries < LEVE_ACTOR_NUMBER_LAST - LEVE_ACTOR_NUMBER_FIRST; tries++)
+                {
+                    int n = nextLeveActorNumber++;
+                    if (nextLeveActorNumber > LEVE_ACTOR_NUMBER_LAST)
+                        nextLeveActorNumber = LEVE_ACTOR_NUMBER_FIRST;
+                    uint id = (uint)(4 << 28 | (int)ZoneId << 19 | (n + 5));
+                    if (!mActorList.ContainsKey(id))
+                        return n;
+                }
+                return nextLeveActorNumber;
+            }
+        }
+
+        // A leve monster owned by its director: only participants can claim it, it doesn't respawn, and
+        // its death goes to director.OnLeveMobDeath.
+        public BattleNpc SpawnLeveBattleNpc(uint poolId, int level, float x, float y, float z, GuildleveDirector director)
+        {
+            float rot = (float)(Dice.Shared.NextDouble() * Math.PI * 2 - Math.PI);
+            BattleNpc bnpc = Server.GetWorldManager().CreateLeveBattleNpc(poolId, this, AllocateLeveActorNumber(), x, y, z, rot, level);
+            if (bnpc == null)
+                return null;
+            bnpc.leveDirector = director;
+            AddActorToZone(bnpc);
+            director?.AddTargetMember(bnpc);   // leve icon on the nameplate
+            return bnpc;
+        }
+
+        // A leve object (warp node, search point, bonus box) on its own actor number.
+        public Npc SpawnLeveObject(uint classId, string uniqueId, float x, float y, float z, float rot = 0)
+        {
+            ActorClass actorClass = Server.GetWorldManager().GetActorClass(classId);
+            if (actorClass == null)
+            {
+                Program.Log.Error("Leve object class {0} is not loaded.", classId);
+                return null;
+            }
+            Npc npc = new Npc(AllocateLeveActorNumber(), actorClass, uniqueId, this, x, y, z, rot, 0, 0, null);
+            npc.LoadEventConditions(actorClass.eventConditions);
+            AddActorToZone(npc);
+            return npc;
+        }
+
+        private void UpdateGuildleveDirectors(DateTime tick)
+        {
+            List<GuildleveDirector> leves;
+            lock (directorLock)
+                leves = currentDirectors.Values.OfType<GuildleveDirector>().ToList();
+            foreach (GuildleveDirector d in leves)
+            {
+                try
+                {
+                    d.Tick(tick);
+                }
+                catch (Exception e)
+                {
+                    Program.Log.Error("Update of leve director {0:X8} in {1} failed: {2}", d.Id, ZoneName, e);
+                }
+            }
+        }
+        #endregion
 
         public BattleNpc GetBattleNpcById(uint id)
         {
@@ -751,40 +879,32 @@ namespace Meteor.Map.Actors
 
         public Director CreateGuildleveDirector(uint glid, byte difficulty, Player owner, params object[] args)
         {
-            String directorScriptPath = "";
-
-            uint type = Server.GetGuildleveGamedata(glid).plateId;
+            // The director script follows the leve's objective, not its plate.
+            string directorScriptPath;
+            uint objective = Server.GetGuildleveGamedata(glid).objective;
 
             if (glid == 10801 || glid == 12401 || glid == 11601)
                 directorScriptPath = "Guildleve/PrivateGLBattleTutorial";
             else
             {
-                switch (type)
+                switch (objective)
                 {
-                    case 20021:
-                        directorScriptPath = "Guildleve/PrivateGLBattleSweepNormal";
-                        break;
-                    case 20022:
-                        directorScriptPath = "Guildleve/PrivateGLBattleChaseNormal";
-                        break;
-                    case 20023:
-                        directorScriptPath = "Guildleve/PrivateGLBattleOrbNormal";
-                        break;
-                    case 20024:
-                        directorScriptPath = "Guildleve/PrivateGLBattleHuntNormal";
-                        break;
-                    case 20025:
-                        directorScriptPath = "Guildleve/PrivateGLBattleGatherNormal";
-                        break;
-                    case 20026:
-                        directorScriptPath = "Guildleve/PrivateGLBattleRoundNormal";
-                        break;
-                    case 20027:
-                        directorScriptPath = "Guildleve/PrivateGLBattleSurviveNormal";
-                        break;
-                    case 20028:
-                        directorScriptPath = "Guildleve/PrivateGLBattleDetectNormal";
-                        break;                   
+                    case 10021: case 12010:
+                        directorScriptPath = "Guildleve/PrivateGLBattleGatherNormal"; break;
+                    case 10031: case 12006: case 12008: case 12009:
+                        directorScriptPath = "Guildleve/PrivateGLBattleChaseNormal"; break;
+                    case 10041: case 10042: case 10043:
+                        directorScriptPath = "Guildleve/PrivateGLBattleDetectNormal"; break;
+                    case 10051:
+                        directorScriptPath = "Guildleve/PrivateGLBattleOrbNormal"; break;
+                    case 10061:
+                        directorScriptPath = "Guildleve/PrivateGLBattleSurviveNormal"; break;
+                    case 10071:
+                        directorScriptPath = "Guildleve/PrivateGLBattleHuntNormal"; break;
+                    case 10081:
+                        directorScriptPath = "Guildleve/PrivateGLBattleRoundNormal"; break;
+                    default:
+                        directorScriptPath = "Guildleve/PrivateGLBattleSweepNormal"; break;
                 }
             }
 
@@ -819,10 +939,25 @@ namespace Meteor.Map.Actors
 
         public override void Update(DateTime tick)
         {
+            UpdateGuildleveDirectors(tick);
             lock (mActorList)
             {
                 foreach (Actor a in mActorList.Values.ToList())
-                    a.Update(tick);
+                {
+                    // Merged in from a neighbouring zone: its own zone updates it.
+                    if (a.zone2 == this && a.CurrentArea != this)
+                        continue;
+
+                    // One actor's error must not stop the zone loop, which runs every actor in the world.
+                    try
+                    {
+                        a.Update(tick);
+                    }
+                    catch (Exception e)
+                    {
+                        Program.Log.Error("Update of {0} ({1:X8}) in {2} failed: {3}", a.Name, a.Id, ZoneName, e);
+                    }
+                }
 
             }
 

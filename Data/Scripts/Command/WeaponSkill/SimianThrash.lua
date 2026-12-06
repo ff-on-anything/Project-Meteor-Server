@@ -1,23 +1,26 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Ninefold attack at a fixed 2000 TP; comboed from Concussive Blow it deals x1.3 damage. Potency 1.35
+for 2000 TP, x1.3 for the 80 s recast, split over nine hits.
+--]]
+
+local params = {
+	potency = 1.35 * 1.3 / 9,
+	comboPotency = 1.3,
+	status = "none",
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
-
---Increased damage
-function onCombo(caster, target, skill)
-    skill.basePotency = skill.basePotency * 1.5;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

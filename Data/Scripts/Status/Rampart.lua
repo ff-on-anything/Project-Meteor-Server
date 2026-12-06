@@ -1,15 +1,18 @@
 require("Modifiers")
+require("Battle/Stats")
 
---Rampart gives 105 defense at level 50.
---Guessing it scales with level. If I had to guess it's either 2.1 * level or (2 * level) + 5. 
---I'm going to guess the latter since it always leaves you with a whole number. I could be completely wrong though
---The party_battle_leve has rampart giving 36? defense. It's from an earlier patch so probably useless
+--[[
+Rampart (223064, GLA 27142): defense up for 60 s. It adds one level-typical DEF (Battle/Stats.lua),
+which under Battle/Formulas.lua's DEF/(DEF + 3 x level-typical) cuts a level-typical defender's
+damage taken by about 20%.
+--]]
+
 function onGain(owner, effect, actionContainer)
-    effect:SetMagnitude(2 * owner:GetLevel() + 5);
-
-    owner:AddMod(modifiersGlobal.Defense, effect:GetMagnitude());
-end;
+	local e = stats.expected(stats.classOf(owner), owner:GetLevel())
+	effect:SetMagnitude(math.floor(e.def))
+	owner:AddMod(Modifier.Defense, effect:GetMagnitude())
+end
 
 function onLose(owner, effect, actionContainer)
-    owner:SubtractMod(modifiersGlobal.Defense, effect:GetMagnitude());
-end;
+	owner:SubtractMod(Modifier.Defense, effect:GetMagnitude())
+end

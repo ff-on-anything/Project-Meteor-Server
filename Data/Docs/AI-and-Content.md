@@ -93,7 +93,7 @@ Content is named after the client director it runs under where there is one, and
 | `content/hamletdefense` | hamlet battles (client `HamletGuard`, `HamletDefenseScore`) | `HamletDefenseAleport` |
 | `content/campaigns` | long cycles that survive restarts | `HamletAleport` |
 | `content/zones` | zone scripts | `fst0Field05` |
-| `content/profiles` | profiles content spawns with | `OpeningAlly`, `ChocoboCaravanGuard`, `HamletGuard` |
+| `content/profiles` | profiles content spawns with | `FighterAllyOpening`, `ChocoboCaravanGuard`, `HamletGuard` |
 
 Three definers: `Encounter.define(name)` (a fight in an area someone gives it),
 `ContentArea.define(name)` (creates its own private content area from `area = { zone, classPath,

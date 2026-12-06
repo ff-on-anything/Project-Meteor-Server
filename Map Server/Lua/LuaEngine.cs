@@ -69,7 +69,7 @@ namespace Meteor.Map.lua
             return sb.ToString();
         }
 
-        static string BattleCommandPath(string folder, string name) =>
+        internal static string BattleCommandPath(string folder, string name) =>
             $"{ConfigConstants.OPTIONS_SCRIPTPATH}/Command/{(BattleCommandFolders.TryGetValue(folder, out var f) ? f : ScriptName(folder))}/{name}.lua";
 
         // A file in a scripts folder whatever its capitals, for names typed by players (GM commands).
@@ -115,6 +115,10 @@ namespace Meteor.Map.lua
             ["GetGuildleveGamedata"] = (Func<uint, GuildleveData>)Server.GetGuildleveGamedata,
             ["GetMateriaGamedata"] = (Func<int, MateriaData>)Server.GetMateriaGamedata,
             ["GetLuaInstance"] = (Func<LuaEngine>)LuaEngine.GetInstance,
+            ["GetPassiveGLGamedata"] = (Func<uint, PassiveGuildleveData>)Server.GetPassiveGLGamedata,
+            ["GetLevePublisherCity"] = (Func<uint, uint, uint>)GuildleveOffers.GetPublisherCity,
+            ["GetLeveCityPackBase"] = (Func<uint, uint>)GuildleveOffers.GetCityPackBase,
+            ["GetLeveTutorialId"] = (Func<uint, uint>)GuildleveOffers.GetTutorialLeve,
             ["GetRecipeResolver"] = (Func<RecipeResolver>)Server.ResolveRecipe,
             ["StartContent"] = (Func<string, string, Area, Player, XLua.LuaTable, Meteor.Map.Content.Encounter>)Meteor.Map.Content.ContentManager.Start,
             ["GetContentFor"] = (Func<Player, Meteor.Map.Content.Encounter>)Meteor.Map.Content.ContentManager.ForPlayer,
@@ -333,7 +337,7 @@ namespace Meteor.Map.lua
                 player.EndEvent();
         }
 
-        // Battle hooks in player.lua. Npcs get theirs through the AI runtime (Ai/Runtime).
+        // Battle hooks in Player.lua. Npcs get theirs through the AI runtime (Ai/Runtime).
         public static bool CallLuaPlayerFunction(Player player, string functionName, params object[] args)
         {
             return CallLuaScriptFileFunction(ConfigConstants.OPTIONS_SCRIPTPATH + FILEPATH_PLAYER, functionName, args);
@@ -362,6 +366,17 @@ namespace Meteor.Map.lua
                 return defaultValue;
             object[] result = script.Call(functionName, args);
             return result != null && result.Length > 0 && result[0] is double d ? (int)d : defaultValue;
+        }
+
+        // Calls a function in a module script, e.g. "items.use". True when it ran.
+        public static bool CallLuaModuleFunction(string path, string functionName, params object[] args)
+        {
+            if (!File.Exists(path))
+                return false;
+            var script = ScriptEngine.Instance.Load(path);
+            if (script == null || !script.HasFunction(functionName))
+                return false;
+            return script.Call(functionName, args) != null;
         }
 
         public static int CallLuaStatusEffectFunction(Character actor, StatusEffect effect, string functionName, params object[] args)
@@ -446,6 +461,15 @@ namespace Meteor.Map.lua
         }
 
 
+        public bool ScriptDefinesFunction(Actor target, string funcName)
+        {
+            string path = GetScriptPath(target);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                return false;
+            var script = ScriptEngine.Instance.Load(path);
+            return script != null && script.HasFunction(funcName);
+        }
+
         public static string GetScriptPath(Actor target)
         {
             string root = ConfigConstants.OPTIONS_SCRIPTPATH;
@@ -483,6 +507,24 @@ namespace Meteor.Map.lua
                 return "";
         }
 
+        // The npc's class script. A monster class without one uses Chara/Npc/Monster/Monster.lua, so
+        // it still binds as a monster instead of a static townsperson.
+        private static string NpcClassScriptPath(Npc target)
+        {
+            string path = ConfigConstants.OPTIONS_SCRIPTPATH + target.ScriptClassPath + ".lua";
+            if (File.Exists(path))
+                return path;
+            if (target.ScriptClassPath != null && target.ScriptClassPath.StartsWith(MONSTER_CLASS_ROOT, StringComparison.Ordinal))
+            {
+                string fallback = ConfigConstants.OPTIONS_SCRIPTPATH + MONSTER_CLASS_ROOT + "Monster.lua";
+                if (File.Exists(fallback))
+                    return fallback;
+            }
+            return null;
+        }
+
+        private const string MONSTER_CLASS_ROOT = "/Chara/Npc/Monster/";
+
         private List<LuaParam> CallLuaFunctionNpcForReturn(Player player, Npc target, string funcName, bool optional, params object[] args)
         {
             object[] args2 = new object[args.Length + (player == null ? 1 : 2)];
@@ -498,8 +540,9 @@ namespace Meteor.Map.lua
             LuaScript parent = null, child = null;
             string errorMsg = "";
 
-            if (File.Exists(ConfigConstants.OPTIONS_SCRIPTPATH + target.ScriptClassPath + ".lua"))
-                parent = LuaEngine.LoadScript(ConfigConstants.OPTIONS_SCRIPTPATH + target.ScriptClassPath + ".lua", ref errorMsg);
+            string classScript = NpcClassScriptPath(target);
+            if (classScript != null)
+                parent = LuaEngine.LoadScript(classScript, ref errorMsg);
 
             if (!errorMsg.Equals(""))
                 SendError(player, errorMsg);
@@ -552,8 +595,9 @@ namespace Meteor.Map.lua
             LuaScript parent = null, child = null;
             string errorMsg = "";
 
-            if (File.Exists(ConfigConstants.OPTIONS_SCRIPTPATH + target.ScriptClassPath + ".lua"))
-                parent = LuaEngine.LoadScript(ConfigConstants.OPTIONS_SCRIPTPATH + target.ScriptClassPath + ".lua", ref errorMsg);
+            string classScript = NpcClassScriptPath(target);
+            if (classScript != null)
+                parent = LuaEngine.LoadScript(classScript, ref errorMsg);
 
             Area area = target.CurrentArea;
             if (area is PrivateArea)
@@ -796,7 +840,6 @@ namespace Meteor.Map.lua
             if (playerNull && param != null && param.Length >= 3)
                 player = Server.GetWorldManager().GetPCInWorld(param[1] + " " + param[2]);
 
-            // load from scripts/commands/gm/ directory
             var path = FindScript("/Command/Gm", cmd) ?? $"{ConfigConstants.OPTIONS_SCRIPTPATH}/Command/Gm/{cmd}.lua";
 
             // check if the file exists

@@ -7,6 +7,7 @@ using Meteor.Tools.LuaApi;
 //   lint [paths]        report script problems; fails if any are errors
 //   fix [paths]         correct the problems that have a mechanical fix, in place
 //   actions [--check]   rewrite Data/Scripts/Ai/Actions.lua (battle command ids by name)
+//   style [--check]     rewrite script layout to Data/Docs/lua-style.md; keeps a file only if its bytecode is unchanged
 string root = FindRoot();
 string apiDir = Path.Combine(root, "Data", "LuaApi");
 string manifestPath = Path.Combine(apiDir, "manifest.json");
@@ -31,6 +32,36 @@ switch (cmd)
         Console.WriteLine($"{m.Types.Count} types, {m.Globals.Count} globals -> {Path.GetRelativePath(root, apiDir)}");
         return 0;
     }
+    case "style":
+    {
+        bool check = rest.Remove("--check");
+        string luajit = Environment.GetEnvironmentVariable("LUAJIT") ?? "luajit";
+        var targets = rest.Where(a => !a.StartsWith("--")).ToList();
+        var files = Directory.EnumerateFiles(scriptsDir, "*.lua", SearchOption.AllDirectories)
+            .Where(f => targets.Count == 0 || targets.Any(t => Path.GetFullPath(f).StartsWith(Path.GetFullPath(t), StringComparison.Ordinal)))
+            .OrderBy(f => f, StringComparer.Ordinal).ToList();
+        int changed = 0, refused = 0;
+        foreach (var f in files)
+        {
+            string before = File.ReadAllText(f, bytes);
+            string after = Style.Format(before);
+            if (after == before) continue;
+            string rel = Path.GetRelativePath(root, f).Replace('\\', '/');
+            string? why = !Style.Shape(before).SequenceEqual(Style.Shape(after)) ? "code would change"
+                : Style.Compiles(before, luajit) && !Style.Compiles(after, luajit) ? "rewrite does not compile" : null;
+            if (why != null)
+            {
+                refused++;
+                Console.WriteLine($"{rel}: left alone ({why})");
+                continue;
+            }
+            changed++;
+            if (check) Console.WriteLine($"{rel}: needs style fixes");
+            else File.WriteAllText(f, after, bytes);
+        }
+        Console.WriteLine($"{files.Count} files checked, {changed} {(check ? "need fixes" : "fixed")}, {refused} left alone");
+        return check && changed > 0 || refused > 0 ? 1 : 0;
+    }
     case "actions":
     {
         string path = Path.Combine(scriptsDir, "Ai", "Actions.lua");
@@ -38,7 +69,7 @@ switch (cmd)
         if (rest.Contains("--check"))
         {
             bool same = File.Exists(path) && File.ReadAllText(path) == lua;
-            Console.WriteLine(same ? "actions.lua is current" : "actions.lua is stale: run `dotnet run --project Tools/LuaApi -- actions` and commit it");
+            Console.WriteLine(same ? "Actions.lua is current" : "Actions.lua is stale: run `dotnet run --project Tools/LuaApi -- actions` and commit it");
             return same ? 0 : 1;
         }
         File.WriteAllText(path, lua);
@@ -59,12 +90,14 @@ switch (cmd)
         var files = targets.Count == 0 ? allFiles : allFiles.Where(f => targets.Any(t => Path.GetFullPath(f).StartsWith(Path.GetFullPath(t), StringComparison.Ordinal))).ToList();
         var sources = allFiles.ToDictionary(f => f, f => File.ReadAllText(f, bytes));
         var linter = new Linter(api, sources.Values, allFiles.Select(f => Path.GetRelativePath(scriptsDir, f).Replace('\\', '/')));
+        var conventions = new Conventions(api, sources.ToDictionary(kv => Path.GetRelativePath(scriptsDir, kv.Key).Replace('\\', '/'), kv => kv.Value), ServerStrings(root));
 
         var findings = new List<Finding>();
         foreach (var f in files)
         {
             var rel = Path.GetRelativePath(root, f).Replace('\\', '/');
             var found = linter.Check(rel, sources[f]);
+            found.AddRange(conventions.Check(Path.GetRelativePath(scriptsDir, f).Replace('\\', '/'), rel));
             if (cmd == "fix")
             {
                 bool Selected(Finding x) => x.Fix != null && (ruleFilter == null || ruleFilter.Contains(x.Rule));
@@ -87,13 +120,38 @@ switch (cmd)
         return findings.Any(x => x.Error) ? 1 : 0;
     }
     default:
-        Console.Error.WriteLine("usage: LuaApi manifest | actions [--check] | lint [--warnings] [paths] | fix [--rule r1,r2] [paths]");
+        Console.Error.WriteLine("usage: LuaApi manifest | actions [--check] | style [--check] [paths] | lint [--warnings] [paths] | fix [--rule r1,r2] [paths]");
         return 2;
 }
 
 static void WriteIfChanged(string path, string text)
 {
     if (!File.Exists(path) || File.ReadAllText(path) != text) File.WriteAllText(path, text);
+}
+
+// Script names the C# code and the test harness scripts reach by name: every name-like string
+// literal in the map server and test C# ("items.use" counts as items), and every name in the
+// tests' own Lua.
+static HashSet<string> ServerStrings(string root)
+{
+    var names = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var f in new[] { "Map Server", "Tests" }.SelectMany(d => Directory.EnumerateFiles(Path.Combine(root, d), "*.*", SearchOption.AllDirectories)))
+    {
+        if (f.Contains("/bin/") || f.Contains("/obj/")) continue;
+        if (f.EndsWith(".cs", StringComparison.Ordinal))
+        {
+            string cs = File.ReadAllText(f);
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(cs, "\"([A-Za-z_][A-Za-z0-9_]*)(\\.[A-Za-z_][A-Za-z0-9_]*)?\""))
+                names.Add(m.Groups[1].Value);
+            // Enum members and constants, which scripts mirror (StatusEffectId.HPBoost).
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(cs, @"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*-?(0x)?[0-9]"))
+                names.Add(m.Groups[1].Value);
+        }
+        else if (f.EndsWith(".lua", StringComparison.Ordinal))
+            foreach (var t in LuaLexer.Lex(File.ReadAllText(f)))
+                if (t.Kind == TokKind.Name) names.Add(t.Text);
+    }
+    return names;
 }
 
 static string FindRoot()

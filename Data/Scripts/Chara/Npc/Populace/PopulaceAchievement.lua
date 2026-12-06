@@ -1,25 +1,17 @@
+require("Global")
+
 --[[
-
-PopulaceAchievement Script
-
-Functions:
-
-eventNoGC() - 
-eventUnlock(sheetId) - 
-eventReward(?, bool, ?, bool) - 
-defTalk() - Blurb
-
+Achievement NPC. Only the default talk is wired up; the client also has eventNoGC, eventUnlock(sheetId)
+and eventReward for unlocks.
 --]]
 
-require ("Global")
-
 function init(npc)
-	return false, false, 0, 0;	
+	return false, false, 0, 0
 end
 
 function onEventStarted(player, npc, triggerName)
-	
-	callClientFunction(player, "defTalk");
-	
-	player:EndEvent();
+
+	callClientFunction(player, "defTalk")
+
+	player:EndEvent()
 end

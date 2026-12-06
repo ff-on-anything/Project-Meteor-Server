@@ -1,7 +1,7 @@
 properties = {
-    permissions = 0,
-    parameters = "ss",
-    description =
+	permissions = 0,
+	parameters = "ss",
+	description =
 [[
 Plays music <id> to player, otherwise resets to the zone's music.
 !music
@@ -11,7 +11,7 @@ Plays music <id> to player, otherwise resets to the zone's music.
 }
 
 function onTrigger(player, argc, music, transition)
-    music = tonumber(music) or player.CurrentArea.bgmDay or 0;
-    transition = tonumber(transition) or nil;
-    player:ChangeMusic(music, transition);
-end;
+	music = tonumber(music) or player.CurrentArea.bgmDay or 0
+	transition = tonumber(transition) or nil
+	player:ChangeMusic(music, transition)
+end

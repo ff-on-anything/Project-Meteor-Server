@@ -1,24 +1,24 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Battle/Actions")
 
-function onSkillPrepare(caster, target, spell)
-    return 0;
-end;
+--[[
+Comboed from Heavy Swing it generates x2.75 enmity: the hit's own plus x1.75. Potency 1.05 matches
+retail hits against Heavy Swing.
+--]]
 
-function onSkillStart(caster, target, spell)
-    return 0;
-end;
+local params = {
+	potency = 1.05,
+	comboEnmityMult = 2.75,
+}
 
---Increased enmity
-function onCombo(caster, target, skill)
-    --https://www.bluegartr.com/threads/107403-Stats-and-how-they-work/page17
-    skill.enmityModifier = 2.75;
-end;
+function onSkillPrepare(caster, target, skill)
+	return 0
+end
+
+function onSkillStart(caster, target, skill)
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

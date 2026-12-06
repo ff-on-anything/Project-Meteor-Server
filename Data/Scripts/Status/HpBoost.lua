@@ -1,15 +1,14 @@
-require("Modifiers")
+require("Battle/Buffs")
 
---Battle Voice grants HP_Boost and it sets max hp to 125% normal amount and heals for the difference between current
---This doesn't seem like the correct way to do this. If max HP changes between gainign and losing wont this break?
+--[[
+Battle Voice grants it to party members in range. Max HP +25%, as a stat layer on base max HP
+(Battle/Buffs.lua) so it stays right when max HP changes while it is on.
+--]]
+
 function onGain(owner, effect, actionContainer)
-    local newMaxHP = owner:GetMaxHP() * 1.25;
-    local healAmount = newMaxHP - owner:GetMaxHP();
-
-    owner:SetMaxHP(newMaxHP);
-    owner:AddHP(healAmount);
-end;
+	buffs.applyHpBoost(owner, true)
+end
 
 function onLose(owner, effect, actionContainer)
-    owner:SetMaxHP(owner:GetMaxHP() / 1.25);
-end;
+	buffs.applyHpBoost(owner, false)
+end

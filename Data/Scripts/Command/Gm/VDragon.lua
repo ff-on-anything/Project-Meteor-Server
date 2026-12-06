@@ -1,10 +1,10 @@
-require("Global");
-require("Utils");
+require("Global")
+require("Utils")
 
 properties = {
-    permissions = 0,
-    parameters = "sssss",
-    description =
+	permissions = 0,
+	parameters = "sssss",
+	description =
 [[
 Angle stuff!
 !anglestuff
@@ -12,13 +12,13 @@ Angle stuff!
 }
 
 function onTrigger(player, argc)
-    local sender = "[battleaction] ";
+	local sender = "[battleaction] "
 
-    if player and player.currentTarget then
-        local actor = GetWorldManager():GetActorInWorld(player.currentTarget) or nil;
-        actor.Ability(23459, actor.Id);
+	if player and player.currentTarget then
+		local actor = GetWorldManager():GetActorInWorld(player.currentTarget) or nil
+		actor.Ability(23459, actor.Id)
 
-    else
-        print(sender.."unable to add experience, ensure player name is valid.");
-    end;
-end;
+	else
+		print(sender.."unable to add experience, ensure player name is valid.")
+	end
+end

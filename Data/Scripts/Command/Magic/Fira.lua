@@ -1,23 +1,29 @@
-require("Global");
-require("Magic");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Fire damage around the target. Comboed from Fire it casts in half the time.
+--]]
+
+local params = {
+	magnitude = 1200,
+	stats = { [Modifier.Intelligence] = 1.0 },
+	status = "none",
+}
 
 function onMagicPrepare(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onMagicStart(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
---Increased Damage and reduced recast time in place of stun
 function onCombo(caster, target, spell)
-    spell.castTimeMs = spell.castTimeMs / 2;
-end;
+	spell.castTimeMs = spell.castTimeMs / 2
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	actions.attackSpell(caster, target, skill, action, actionContainer, params)
+end

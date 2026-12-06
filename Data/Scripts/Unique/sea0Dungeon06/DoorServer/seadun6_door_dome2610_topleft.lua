@@ -1,5 +1,5 @@
-require ("Global")
+require("Global")
 
 function init(npc)
-	return false, false, 0, 0, 116, 1315, true;	
+	return false, false, 0, 0, 116, 1315, true
 end

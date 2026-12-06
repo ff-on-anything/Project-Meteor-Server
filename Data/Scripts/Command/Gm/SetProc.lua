@@ -1,9 +1,9 @@
-require("Global");
+require("Global")
 
 properties = {
-    permissions = 0,
-    parameters = "sss",
-    description =
+	permissions = 0,
+	parameters = "sss",
+	description =
 [[
 Adds experience <qty> to player or <targetname>.
 !giveexp <qty> |
@@ -12,7 +12,7 @@ Adds experience <qty> to player or <targetname>.
 }
 
 function onTrigger(player, argc, procid)
-    local sender = "[giveexp] ";
-    local pid = tonumber(procid)
-    player:SetProc(pid, true);
-end;
+	local sender = "[giveexp] "
+	local pid = tonumber(procid)
+	player:SetProc(pid, true)
+end

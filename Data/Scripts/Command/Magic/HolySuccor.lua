@@ -1,29 +1,36 @@
-require("Global");
-require("Magic");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Heals the target. Cast on someone else, the caster also heals 50% of the HP restored.
+--]]
+
+local params = {
+	magnitude = 1500,
+}
 
 function onMagicPrepare(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onMagicStart(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    action.amount = skill.basePotency;
+	params.mult = 1.0
+	--8071401: Gallant Gauntlets: Enhances Holy Succor
+	if caster:IsPlayer() and caster:HasItemEquippedInSlot(8071401, 13) then
+		params.mult = 1.10
+	end
 
-    --8071401: Gallant Gauntlets: Enhances Holy Succor
-    if caster:HasItemEquippedInSlot(8071401, 13) then
-        action.amount = action.amount * 1.10;
-    end
+	local restored = actions.healSpell(caster, target, skill, action, actionContainer, params)
 
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --When cast on another player you also heal 50% of the amount restored.
-    if caster != target then
-        caster:AddHP(action.amount / 2)
-        --33012: You recover [amount] HP.
-        actionContainer:AddHPAbsorbAction(caster.Id, 33012, (action.amount / 2));
-    end
-end;
+	if caster.Id ~= target.Id and restored > 0 then
+		local selfHeal = math.floor(restored / 2)
+		caster:AddHP(selfHeal)
+		--33012: You recover [amount] HP.
+		actionContainer:AddHPAbsorbAction(caster.Id, 33012, selfHeal)
+	end
+end

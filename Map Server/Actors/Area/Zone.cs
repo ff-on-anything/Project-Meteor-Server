@@ -168,6 +168,25 @@ namespace Meteor.Map.actors.area
             }
         }
 
+        // Unlike CreateContentArea, the client is told areaClassPath rather than the zone's own class.
+        public PrivateAreaContent CreateInstanceRaidArea(Player starterPlayer, string areaClassPath, string areaName, string directorName, int music, params object[] args)
+        {
+            lock (contentAreasLock)
+            {
+                Director director = CreateDirector(directorName, true, args);
+
+                if (director == null)
+                    return null;
+
+                if (!contentAreas.ContainsKey(areaName))
+                    contentAreas.Add(areaName, new List<PrivateAreaContent>());
+                PrivateAreaContent contentArea = new PrivateAreaContent(this, areaClassPath, areaName, (ushort)Math.Max(0, music), director, starterPlayer);
+                contentAreas[areaName].Add(contentArea);
+
+                return contentArea;
+            }
+        }
+
         public void DeleteContentArea(PrivateAreaContent area)
         {
             if (contentAreas.ContainsKey(area.GetPrivateAreaName()))

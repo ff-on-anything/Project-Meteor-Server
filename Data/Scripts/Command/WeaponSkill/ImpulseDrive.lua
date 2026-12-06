@@ -1,28 +1,25 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Battle/Actions")
+
+--[[
+More damage from the flank; comboed from Vorpal Thrust it gains crit rate. Potency 1.1 for its 1500
+TP cost.
+--]]
+
+local params = {
+	potency = 1.1,
+	positionalPotency = 1.2,
+	comboCrit = 15,
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
-
---Increased damage
-function onPositional(caster, target, skill)
-    skill.basePotency = skill.basePotency * 1.25
-end;
-
---Increased crit hit rating
-function onCombo(caster, target, skill)
-    skill.bonusCritRate = 200;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

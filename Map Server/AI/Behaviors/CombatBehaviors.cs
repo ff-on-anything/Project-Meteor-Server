@@ -120,6 +120,18 @@ namespace Meteor.Map.AI.Behaviors
                 brain.Face(target);
                 return;
             }
+            if (Actor.content is Encounter enc && enc.HasBlockers && dist > 0.01f)
+            {
+                var myPos = Actor.GetPosAsVector3();
+                float k = (dist - max) / dist;
+                var stop = new Vector3(myPos.X + (targetPos.X - myPos.X) * k, targetPos.Y, myPos.Z + (targetPos.Z - myPos.Z) * k);
+                if (enc.SteerAround(Actor, myPos, stop) is Vector3 detour)
+                {
+                    if (!brain.Mover.MoveTo(detour, Mover.MOVE_STATE_RUN))
+                        brain.Face(target);
+                    return;
+                }
+            }
             if (!brain.Mover.Chase(targetPos, Mover.MOVE_STATE_RUN, max))
                 brain.Face(target);
         }
@@ -157,13 +169,13 @@ namespace Meteor.Map.AI.Behaviors
             if (inRange && !mover.IsMoving)
             {
                 // Stepping aside for a mob that arrived next to it: one step at a time.
-                if ((DateTime.Now - lastSpreadStep).TotalSeconds < SPREAD_STEP_SECONDS)
+                if ((GameClock.Now - lastSpreadStep).TotalSeconds < SPREAD_STEP_SECONDS)
                 {
                     mover.Stop();
                     brain.Face(target);
                     return true;
                 }
-                lastSpreadStep = DateTime.Now;
+                lastSpreadStep = GameClock.Now;
             }
             if (!mover.MoveTo(stop, Mover.MOVE_STATE_RUN, 0.0f))
                 brain.Face(target);
@@ -178,7 +190,7 @@ namespace Meteor.Map.AI.Behaviors
             MeleeSpread.Stop mine;
             lock (spreads)
             {
-                DateTime now = DateTime.Now;
+                DateTime now = GameClock.Now;
                 if (!spreads.TryGetValue(target.Id, out var sol) || (now - sol.At).TotalSeconds > SPREAD_FRESH_SECONDS || !sol.Stops.ContainsKey(Actor.Id))
                 {
                     sol = new SpreadSolution { At = now, Stops = new Dictionary<uint, MeleeSpread.Stop>() };

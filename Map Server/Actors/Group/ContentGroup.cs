@@ -33,14 +33,10 @@ namespace Meteor.Map.actors.group
 {
     class ContentGroup : Group
     {
-        private const ushort TEXT_BOUND_BY_DUTY = 50011;
-        private const ushort TEXT_UNBOUND_FROM_DUTY = 50012;
-
         public ContentGroupWork contentGroupWork = new ContentGroupWork();
         private Director director;
         private List<uint> members = new List<uint>();
         private bool isStarted = false;
-        private bool isBoundByDuty = false;
 
         public ContentGroup(ulong groupIndex, Director director, uint[] initialMembers) : base(groupIndex)
         {
@@ -57,36 +53,16 @@ namespace Meteor.Map.actors.group
             }
 
             this.director = director;
-            // Actor id in the high word plus the 0xB36F92 member tag (as Party sends for its owner); with a
-            // 0 low word the client does not resolve the group's director.
-            contentGroupWork._globalTemp.director = ((ulong)director.Id << 32) | 0xB36F92;
+            // Retail sends the director's actor id in the high word and 0 in the low word.
+            contentGroupWork._globalTemp.director = (ulong)director.Id << 32;
         }
 
         public void Start()
         {
             isStarted = true;
             
+            // The client prints "You are now bound by duty" itself when its player joins the group.
             SendGroupPacketsAll(members);
-
-            // Guildleves run content groups too; only a content area is a duty.
-            if (director.CurrentArea is PrivateAreaContent)
-            {
-                isBoundByDuty = true;
-                SendToPlayers(TEXT_BOUND_BY_DUTY);
-            }
-        }
-
-        private void SendToPlayers(ushort textId)
-        {
-            foreach (uint memberId in members)
-                SendToPlayer(memberId, textId);
-        }
-
-        private void SendToPlayer(uint memberId, ushort textId)
-        {
-            Session s = Server.GetServer().GetSession(memberId);
-            if (s != null)
-                s.GetActor().SendGameMessage(Server.GetWorldManager().GetActor(), textId, 0x20);
         }
 
         public void AddMember(Actor actor)
@@ -95,11 +71,7 @@ namespace Meteor.Map.actors.group
                 return;
             
             if(!members.Contains(actor.Id))
-            {
                 members.Add(actor.Id);
-                if (isBoundByDuty)
-                    SendToPlayer(actor.Id, TEXT_BOUND_BY_DUTY);
-            }
 
             if (actor is Character)            
                 ((Character)actor).SetCurrentContentGroup(this);
@@ -110,17 +82,21 @@ namespace Meteor.Map.actors.group
         
         public void RemoveMember(uint memberId)
         {
-            if (isBoundByDuty && members.Contains(memberId))
-                SendToPlayer(memberId, TEXT_UNBOUND_FROM_DUTY);
             members.Remove(memberId);
             if (isStarted)
                 SendGroupPacketsAll(members);
             CheckDestroy();
         }
 
+        // A leve's director is listed first, as retail does: the client only resolves
+        // contentGroupWork._globalTemp.director to a member, and the full map gets its markers from it.
+        private bool ListsDirector => director is GuildleveDirector;
+
         public override List<GroupMember> BuildMemberList(uint id)
         {
             List<GroupMember> groupMembers = new List<GroupMember>();
+            if (ListsDirector)
+                groupMembers.Add(new GroupMember(director.Id, -1, 0, false, true, ""));
             groupMembers.Add(new GroupMember(id, -1, 0, false, true, ""));
             foreach (uint charaId in members)
             {
@@ -132,11 +108,18 @@ namespace Meteor.Map.actors.group
 
         public override int GetMemberCount()
         {
-            return members.Count;
+            return members.Count + (ListsDirector ? 1 : 0);
         }
 
         public override void SendInitWorkValues(Session session)
         {
+            // Retail syncs the director on its own tag before /_init; the full map finds the leve's
+            // director, and so its markers, through this group.
+            SynchGroupWorkValuesPacket directorWork = new SynchGroupWorkValuesPacket(groupIndex);
+            directorWork.addProperty(this, "contentGroupWork._globalTemp.director");
+            directorWork.setTarget("contentGroupWork/director");
+            session.QueuePacket(directorWork.buildPacket(session.id));
+
             SynchGroupWorkValuesPacket groupWork = new SynchGroupWorkValuesPacket(groupIndex);
             groupWork.addProperty(this, "contentGroupWork._globalTemp.director");
             groupWork.addByte(Utils.MurmurHash2("contentGroupWork.property[0]", 0), 1);
@@ -187,11 +170,7 @@ namespace Meteor.Map.actors.group
 
         public void DeleteGroup()
         {
-            if (isBoundByDuty)
-            {
-                isBoundByDuty = false;
-                SendToPlayers(TEXT_UNBOUND_FROM_DUTY);
-            }
+            // ...and "You are no longer bound by duty" when it is deleted.
             SendDeletePackets(members);
             for (int i = 0; i < members.Count; i++)
             {

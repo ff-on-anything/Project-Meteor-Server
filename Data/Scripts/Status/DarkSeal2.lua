@@ -1,13 +1,14 @@
 require("Modifiers")
 require("BattleUtils")
 
---Increases accuracy of next cast.
---There isn't really any information on this, but due to the fact it falls off BEFORE the target is hit, 
---I'm assuming it increases a spell's accuracy modifier instead of giving actual magic accuracy
+--[[
+Dark Seal. The next spell gets +50 skill.accuracyModifier, which Battle/Actions.lua attackSpell turns
+into -12.5 resist-rate points (0.25 per point, as physical hit rate).
+--]]
 function onCommandStart(effect, owner, skill, actionContainer)
-    if skill:GetActionType() == ActionType.Magic then
-        --50 is random guess.
-        skill.accuracyModifier = skill.accuracyModifier + 50;
-        owner.statusEffects:RemoveStatusEffect(effect, actionContainer, 30331, false);
-    end
+	if skill:GetActionType() == ActionType.Magic then
+		-- 50 is a guess.
+		skill.accuracyModifier = skill.accuracyModifier + 50
+		owner.statusEffects:RemoveStatusEffect(effect, actionContainer, 30331, false)
+	end
 end

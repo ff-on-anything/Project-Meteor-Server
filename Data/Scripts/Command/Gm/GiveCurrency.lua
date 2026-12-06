@@ -1,9 +1,15 @@
-require("Global");
+require("Global")
+
+--[[
+Functions: onTrigger
+Desc:   Adds a currency (gil by default) to the player or a named player.
+Params: <currency> <qty> [firstname [lastname]]
+--]]
 
 properties = {
-    permissions = 0,
-    parameters = "ssss",
-    description = 
+	permissions = 0,
+	parameters = "ssss",
+	description =
 [[
 Adds currency <qty> to player or <targetname>
 Defaults to gil if no item entered
@@ -12,7 +18,7 @@ Defaults to gil if no item entered
 ]],
 }
 
-currencyItems = {
+local currencyItems = {
 ["GIL"] = 1000001,
 ["FIRE_SHARD"] = 1000003,
 ["ICE_SHARD"] = 1000004,
@@ -96,43 +102,43 @@ currencyItems = {
 }
 
 function onTrigger(player, argc, item, qty, name, lastName)
-    local sender = "[givecurrency] ";
-    local messageID = MESSAGE_TYPE_SYSTEM_ERROR;
-    local worldMaster = GetWorldMaster(); 
-     
-    if name then
-        if lastName then
-            player = GetWorldManager():GetPCInWorld(name.." "..lastName) or nil;
-        else
-            player = GetWorldManager():GetPCInWorld(name) or nil;
-        end;
-    end;
-    
-    if player then
-        if not currencyItems[string.upper(item)] then
-            player:SendMessage(messageID, sender, "Invalid parameter for item.");
-            return;
-        else
-            item = currencyItems[string.upper(item)];
-        end                
-        
-        qty = tonumber(qty) or 1;
-        location = INVENTORY_CURRENCY;
+	local sender = "[givecurrency] "
+	local messageId = MESSAGE_TYPE_SYSTEM_ERROR
+	local worldMaster = GetWorldMaster()
 
-        local invCheck = player:GetItemPackage(location):AddItem(item, qty, 1);
-        
-        if (invCheck == INV_ERROR_FULL) then
-            -- Your inventory is full.
-            player:SendGameMessage(player, worldMaster, 60022, messageID);
-        elseif (invCheck == INV_ERROR_ALREADY_HAS_UNIQUE) then
-            -- You cannot have more than one <itemId> <quality> in your possession at any given time.
-            player:SendGameMessage(player, worldMaster, 40279, messageID, item, 1);
-        elseif (invCheck == INV_ERROR_SYSTEM_ERROR) then
-            player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "[DEBUG] Server Error on adding item.");
-        elseif (invCheck == INV_ERROR_SUCCESS) then
-            message = string.format("Added item %s to location %s to %s", item, location, player:GetName());
-            player:SendMessage(MESSAGE_TYPE_SYSTEM, "", message);
-            player:SendGameMessage(player, worldMaster, 25246, messageID, item, qty);
-        end
-    end
-end;
+	if name then
+		if lastName then
+			player = GetWorldManager():GetPCInWorld(name.." "..lastName) or nil
+		else
+			player = GetWorldManager():GetPCInWorld(name) or nil
+		end
+	end
+
+	if player then
+		if not currencyItems[string.upper(item)] then
+			player:SendMessage(messageId, sender, "Invalid parameter for item.")
+			return
+		else
+			item = currencyItems[string.upper(item)]
+		end
+
+		qty = tonumber(qty) or 1
+		location = INVENTORY_CURRENCY
+
+		local invCheck = player:GetItemPackage(location):AddItem(item, qty, 1)
+
+		if invCheck == INV_ERROR_FULL then
+			-- Your inventory is full.
+			player:SendGameMessage(player, worldMaster, 60022, messageId)
+		elseif invCheck == INV_ERROR_ALREADY_HAS_UNIQUE then
+			-- You cannot have more than one <itemId> <quality> in your possession at any given time.
+			player:SendGameMessage(player, worldMaster, 40279, messageId, item, 1)
+		elseif invCheck == INV_ERROR_SYSTEM_ERROR then
+			player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "[DEBUG] Server Error on adding item.")
+		elseif invCheck == INV_ERROR_SUCCESS then
+			message = string.format("Added item %s to location %s to %s", item, location, player:GetName())
+			player:SendMessage(MESSAGE_TYPE_SYSTEM, "", message)
+			player:SendGameMessage(player, worldMaster, 25246, messageId, item, qty)
+		end
+	end
+end

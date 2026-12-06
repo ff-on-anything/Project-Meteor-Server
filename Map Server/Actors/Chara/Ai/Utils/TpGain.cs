@@ -46,7 +46,7 @@ namespace Meteor.Map.actors.chara.ai.utils
 
         public static double DamageTakenRate(bool monster, int level, int maxHp)
         {
-            return monster ? 1600.0 / Math.Max(1, maxHp) : 4.5 * Math.Exp(-0.065 * level);
+            return monster ? 1600.0 / Math.Max(1, maxHp) : 4.414 * Math.Exp(-0.0645 * level);
         }
 
         public static int FromDamageTaken(bool monster, int level, int maxHp, int damage)

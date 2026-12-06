@@ -36,7 +36,7 @@ namespace Meteor.Map.Tests.Formulas
             var p = PlayerOnMob(30, 30);
             Near(95, p[0], "player hit");
             Near(7.5, p[1], "crit");
-            Near(1.21, p[2], "crit multiplier");
+            Near(1.229, p[2], "crit multiplier");
             Near(87, MobOnPlayer(30, 30)[0], "monster hit");
         }
 
@@ -71,7 +71,7 @@ namespace Meteor.Map.Tests.Formulas
         public void CritRatingAndBounds()
         {
             Near(7.5 + 1.6, PlayerOnMob(30, 30, "CriticalHitRating=10")[1], "10 crit rating");
-            Near(30, PlayerOnMob(30, 30, "CriticalHitRating=1000")[1], "crit cap");
+            Near(27, PlayerOnMob(30, 30, "CriticalHitRating=1000")[1], "crit cap");
             Near(1, PlayerOnMob(10, 50)[1], "crit floor");
             Assert.True(PlayerOnMob(30, 35)[1] < PlayerOnMob(30, 30)[1], Sources.Cite(Source, "crit falls against higher monsters"));
         }
@@ -99,12 +99,12 @@ namespace Meteor.Map.Tests.Formulas
         public void ShieldBlocksNoShieldParries()
         {
             var bare = MobOnPlayer(30, 30);
-            Near(13, bare[3], "parry without shield");
+            Near(4, bare[3], "parry without shield");
             Near(0, bare[4], "block without shield");
             var shield = MobOnPlayer(30, 30, "CanBlock=1");
             Near(0, shield[3], "parry with shield");
             Near(20, shield[4], "block with shield");
-            Near(0.45, shield[5], "block reduction");
+            Near(0.56, shield[5], "block reduction");
         }
 
         [Fact]

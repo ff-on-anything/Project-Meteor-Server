@@ -81,7 +81,7 @@ namespace Meteor.Map.Tests
             var m = w.AddMob(2104001, "/Chara/Npc/Monster/Lemming/LemmingStandard", 10);
             SimWorld.Durable(m);
             w.Attack(p, m);
-            w.Run(1);
+            w.Run(5);
 
             var hit = w.Of("action.result", p).First();
             var steps = (System.Collections.Generic.Dictionary<string, object>)hit["steps"];

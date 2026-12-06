@@ -107,6 +107,13 @@ namespace Meteor.Map.Actors
         public bool isMovingToSpawn = false;
         public bool isAutoAttackEnabled = true;
 
+        // Scripted states for encounter actors. Untargetable: no command or area move picks it.
+        // Invulnerable: hits and damage over time deal 0. moveDamageScale multiplies the damage of
+        // its spells and monster moves (Battle/Actions.lua attackSpell).
+        public bool untargetable = false;
+        public bool invulnerable = false;
+        public float moveDamageScale = 1.0f;
+
         public uint modelId;
         public uint[] appearanceIds = new uint[28];
 
@@ -196,6 +203,15 @@ namespace Meteor.Map.Actors
             return setappearance.BuildPacket(Id);
         }
 
+        public uint GetSize() => appearanceIds[SIZE];
+
+        // The client eases the model toward the new scale.
+        public void SetSize(uint size)
+        {
+            appearanceIds[SIZE] = size;
+            CurrentArea?.BroadcastPacketAroundActor(this, CreateAppearancePacket());
+        }
+
         public SubPacket CreateInitStatusPacket()
         {
             return (SetActorStatusAllPacket.BuildPacket(Id, charaWork.status));
@@ -209,6 +225,62 @@ namespace Meteor.Map.Actors
         public SubPacket CreateSubStatePacket()
         {
             return SetActorSubStatePacket.BuildPacket(Id, currentSubState);
+        }
+
+        // The client queues a sub-state change and applies it with the actor's next action result,
+        // so these go out at once, ahead of the action they belong to.
+        private void BroadcastSubState()
+        {
+            CurrentArea?.BroadcastPacketAroundActor(this, CreateSubStatePacket());
+            updateFlags &= ~ActorUpdateFlags.SubState;
+        }
+
+        // Mode bits drive model timelines: setting bit N plays the model's init_msbN_1, clearing it
+        // init_msbN_0 (Ifrit 0x10 hidden, 0x40 raging flames; his markers' circles; a nail rising).
+        public void SetSubStateMode(int mode)
+        {
+            currentSubState.mode = (byte)mode;
+            BroadcastSubState();
+        }
+
+        // The readies chant a scripted readies shows; 0 before the move's result.
+        public void SetChant(int chant)
+        {
+            if (currentSubState.chantId == (byte)chant)
+                return;
+            currentSubState.chantId = (byte)chant;
+            BroadcastSubState();
+        }
+
+        // A result on the actor itself that deals nothing: readies, markers, vanish and appear,
+        // lines like "Ifrit is engulfed in raging flames." Command 0 with 0x7C000062 is a no-op that
+        // only makes the client apply a queued sub-state.
+        public void PlayAction(int commandId, long animation, int textId, int effect)
+        {
+            if (CurrentArea == null)
+                return;
+            DoBattleAction((ushort)commandId, (uint)animation, new CommandResult(Id, (ushort)textId, (uint)effect));
+        }
+
+        // The client's nameplate and selection switch is charaWork.property[0].
+        public void SetSelectable(bool selectable)
+        {
+            byte want = (byte)(selectable ? 1 : 0);
+            if (charaWork.property[0] == want)
+                return;
+            charaWork.property[0] = want;
+            if (CurrentArea != null)
+            {
+                var util = new ActorPropertyPacketUtil("charaWork/property", this);
+                util.AddProperty("charaWork.property[0]");
+                CurrentArea.BroadcastPacketsAroundActor(this, util.Done());
+            }
+        }
+
+        public void SetTargetable(bool targetable)
+        {
+            untargetable = !targetable;
+            SetSelectable(targetable);
         }
 
         public void SetQuestGraphic(Player player, int graphicNum)
@@ -258,19 +330,63 @@ namespace Meteor.Map.Actors
                 CurrentArea.BroadcastPacketAroundActor(this, PlayAnimationOnActorPacket.BuildPacket(Id, animId));
         }
         
+        // The client's KO sequence waits until the dying actor has no unfinished queued CommandResult, so
+        // nothing may be sourced from an actor after its death 0x0134.
+        private bool SuppressDeadSource()
+        {
+            if (!IsDead())
+                return false;
+            Program.Log.Debug("[battle] dropped CommandResult sourced from dead actor 0x{0:X}", Id);
+            return true;
+        }
+
+        // The client queues a 0x0134 and applies it at the hit of a later CommandResult on the actor, so a
+        // death sent after the killing blow is never applied: send it now instead of next tick.
+        public void BroadcastStateNow()
+        {
+            if (CurrentArea == null)
+                return;
+            var packets = new List<SubPacket>();
+            AddStatePackets(packets);
+            CurrentArea.BroadcastPacketsAroundActor(this, packets);
+        }
+
+        // 0x0134 plus the mode-change pair (X00 0x72000062, X01 0x7C000062/21001) the client plays the
+        // transition from. Players need both, or they neither collapse nor get up. Retail sends monsters
+        // the X01 alone going active, and neither with a KO, whose stance motion snapped corpses upright.
+        private void AddStatePackets(List<SubPacket> packets)
+        {
+            packets.Add(SetActorStatePacket.BuildPacket(Id, currentMainState, StateSubByte()));
+            bool dying = currentMainState == SetActorStatePacket.MAIN_STATE_DEAD || currentMainState == SetActorStatePacket.MAIN_STATE_DEAD2;
+            if (this is Player)
+            {
+                packets.Add(CommandResultX00Packet.BuildPacket(Id, 0x72000062, 0));
+                packets.Add(CommandResultX01Packet.BuildPacket(Id, 0x7C000062, 21001, new CommandResult(Id, 0, 1)));
+            }
+            else if (!dying)
+                packets.Add(CommandResultX01Packet.BuildPacket(Id, 0x7C000062, 21001, new CommandResult(Id, 0, 1)));
+            updateFlags &= ~ActorUpdateFlags.State;
+        }
+
         public void DoBattleAction(ushort commandId, uint animationId)
         {
+            if (SuppressDeadSource())
+                return;
             CurrentArea.BroadcastPacketAroundActor(this, CommandResultX00Packet.BuildPacket(Id, animationId, commandId));
         }
 
         public void DoBattleAction(ushort commandId, uint animationId, CommandResult result)
         {
+            if (SuppressDeadSource())
+                return;
             CurrentArea.BroadcastPacketAroundActor(this, CommandResultX01Packet.BuildPacket(Id, animationId, commandId, result));
             FlushDeathEnmityClears(new[] { result });
         }
 
         public void DoBattleAction(ushort commandId, uint animationId, CommandResult[] results)
         {
+            if (SuppressDeadSource())
+                return;
             int currentIndex = 0;
 
             while (true)
@@ -292,6 +408,8 @@ namespace Meteor.Map.Actors
 
         public void DoBattleAction(ushort commandId, uint animationId, List<CommandResult> results)
         {
+            if (SuppressDeadSource())
+                return;
             int currentIndex = 0;
 
             while (true)
@@ -389,7 +507,7 @@ namespace Meteor.Map.Actors
 
         public void SubtractMod(Modifier modifier, double val)
         {
-            AddMod((uint)modifier, val);
+            SubtractMod((uint)modifier, val);
         }
 
         public void SubtractMod(uint modifier, double val)
@@ -444,14 +562,7 @@ namespace Meteor.Map.Actors
                 }
 
                 if ((updateFlags & ActorUpdateFlags.State) != 0)
-                {
-                    packets.Add(SetActorStatePacket.BuildPacket(Id, currentMainState, 0x0));
-                    packets.Add(CommandResultX00Packet.BuildPacket(Id, 0x72000062, 0));
-                    packets.Add(CommandResultX01Packet.BuildPacket(Id, 0x7C000062, 21001, new CommandResult(Id, 0, 1)));
-
-                    updateFlags &= ~ActorUpdateFlags.State;
-                    //DoBattleAction(21001, 0x7C000062, new BattleAction(this.actorId, 0, 1, 0, 0, 1)); //Attack Mode
-                }
+                    AddStatePackets(packets);
 
                 if ((updateFlags & ActorUpdateFlags.SubState) != 0)
                 {
@@ -513,6 +624,56 @@ namespace Meteor.Map.Actors
         public virtual uint GetAttackDelayMs()
         {
             return (uint)GetMod((uint)Modifier.Delay);
+        }
+
+        // Slack added to maximum ranges: the server hears a moving player's position only every few
+        // hundred ms, so whoever moves is usually a little behind where the client draws them.
+        public const float RangeLeeway = 1.0f;
+
+        // Body radius the client spaces melee with, from the model and appearance size. Not the collision
+        // capsule, which is 0.5 for everyone.
+        public float GetBodyRadius() => ModelSize.BodyRadius(modelId, appearanceIds[SIZE], this is Player);
+
+        // Flat XZ distance to the target's body surface; negative inside it.
+        public float SurfaceDistanceTo(Character target) =>
+            BattleRange.SurfaceDistance(Utils.XZDistance(positionX, positionZ, target.positionX, target.positionZ), target.GetBodyRadius());
+
+        // Ranges are measured to the target's surface, as the client spaces melee, with the target within
+        // height/2 above or below. Returns 0 in range, else the game message: tooFarTextId, 32538 too
+        // close, 32540 too far above, 32541 too far below.
+        public ushort CheckRange(Character target, float maxRange, float minRange = 0, float height = 10, ushort tooFarTextId = 32539)
+        {
+            if (height <= 0)
+                height = 10;
+            float distance = Utils.XZDistance(positionX, positionZ, target.positionX, target.positionZ);
+            float targetRadius = target == this ? 0.0f : target.GetBodyRadius();
+            if (!BattleRange.InReach(distance, targetRadius, maxRange, RangeLeeway))
+                return tooFarTextId;
+            if (BattleRange.TooClose(distance, targetRadius, minRange))
+                return 32538;
+            if (target.positionY - positionY > height / 2)
+                return 32540;
+            if (positionY - target.positionY > height / 2)
+                return 32541;
+            return 0;
+        }
+
+        // Retail refused auto-attack with 32537 when the player faced away; its cone lies between the widest
+        // landed swing (76.5 degrees off) and the refused ones (173). 90 is our pick inside that, and the
+        // same for weaponskills, which no capture shows refused.
+        public const double FACING_HALF_ANGLE = Math.PI / 2;
+
+        // Whether the target is within FACING_HALF_ANGLE of where this character faces. Rotation is
+        // atan2(dx, dz) toward what the character looks at (LookAt).
+        public bool FacesTarget(Character target)
+        {
+            if (target == null || target == this)
+                return true;
+            float dx = target.positionX - positionX, dz = target.positionZ - positionZ;
+            if (dx * dx + dz * dz < 0.0001f)
+                return true;
+            double rel = Math.IEEERemainder(Math.Atan2(dx, dz) - rotation, 2 * Math.PI);
+            return Math.Abs(rel) <= FACING_HALF_ANGLE;
         }
 
         public virtual uint GetAttackRange()
@@ -606,6 +767,24 @@ namespace Meteor.Map.Actors
         public virtual void Despawn(DateTime tick)
         {
             
+        }
+
+        // Drops the death state, restores hpPercent of max HP and returns to passive. The state and
+        // speeds go out now: left to the next tick, they arrived after the revive result and the client
+        // dropped the player back into the KO pose.
+        public virtual void Revive(int hpPercent = 100)
+        {
+            aiContainer.Reset();
+            ChangeState(SetActorStatePacket.MAIN_STATE_PASSIVE);
+            uint hp = (uint)Math.Max(1, (int)Math.Ceiling(GetMaxHP() * Math.Clamp(hpPercent, 1, 100) / 100.0));
+            charaWork.parameterSave.hp[0] = (short)hp;
+            updateFlags |= ActorUpdateFlags.HpTpMp;
+
+            if (CurrentArea != null)
+            {
+                CurrentArea.BroadcastPacketsAroundActor(this, new List<SubPacket> { CreateStatePacket(), CreateSpeedPacket() });
+                updateFlags &= ~(ActorUpdateFlags.State | ActorUpdateFlags.Speed);
+            }
         }
 
         public bool IsDead()
@@ -883,6 +1062,63 @@ namespace Meteor.Map.Actors
             return GetStatLayer("base", modifier);
         }
 
+        public const string LAYER_WELL_FED = "status:wellfed";
+        public const string LAYER_MEDICATED = "status:medicated";
+
+        // Food and medicine buffs: min(stat x %, cap) per modifier, sized from the stat without this
+        // layer (and, for food, without medicine). Lua: Well Fed and Medicated pass the item id.
+        public bool ApplyConsumableBuff(string layer, double itemId)
+        {
+            ConsumableData data = ConsumableData.Get((uint)itemId);
+            if (data == null)
+            {
+                ClearConsumableBuff(layer);
+                return false;
+            }
+
+            var values = new Dictionary<uint, double>();
+            foreach (ConsumableData.Effect effect in data.effects)
+            {
+                double stat = GetMod(effect.modifier) - GetStatLayer(layer, effect.modifier);
+                if (layer == LAYER_WELL_FED)
+                    stat -= GetStatLayer(LAYER_MEDICATED, effect.modifier);
+                if (effect.modifier == (uint)Modifier.Hp || effect.modifier == (uint)Modifier.Mp)
+                {
+                    double baseValue = GetBaseStat(effect.modifier);
+                    if (baseValue > 0)
+                        stat = baseValue;
+                }
+                values.TryGetValue(effect.modifier, out double previous);
+                values[effect.modifier] = previous + effect.Compute(stat);
+            }
+            ReplaceStatLayer(layer, values);
+            SyncPoolsFromMods();
+            return true;
+        }
+
+        public void ClearConsumableBuff(string layer)
+        {
+            ReplaceStatLayer(layer, new Dictionary<uint, double>());
+            SyncPoolsFromMods();
+        }
+
+        // Max HP/MP follow Modifier.Hp/Mp after a layer moved them, for characters with a base layer.
+        private void SyncPoolsFromMods()
+        {
+            if (GetBaseStat((uint)Modifier.Hp) > 0)
+            {
+                SetMaxHP((uint)Math.Max(1, Math.Floor(GetMod(Modifier.Hp))));
+                if (GetHP() > GetMaxHP())
+                    SetHP((uint)GetMaxHP());
+            }
+            if (GetBaseStat((uint)Modifier.Mp) > 0)
+            {
+                SetMaxMP((uint)Math.Max(0, Math.Floor(GetMod(Modifier.Mp))));
+                if (GetMP() > GetMaxMP())
+                    SetMP((uint)GetMaxMP());
+            }
+        }
+
         public void RecalculateStats()
         {
             //CalculateBaseStats();
@@ -902,6 +1138,36 @@ namespace Meteor.Map.Actors
         {
             // todo: for battlenpc/player calculate speed
             return (float) GetMod((uint)Modifier.MovementSpeed);
+        }
+
+        public const uint ANIM_MESSAGE_ONLY = 0x7F000062;
+        public const uint ANIM_CAST_STOP = 0x7F000002;
+        public const ushort TEXT_IS_PARALYZED = 30918;
+        public const int PARALYSIS_FAIL_PERCENT = 25;
+
+        // Auto-attack hits from the weapon alone; Spinning Heel adds one on top.
+        public int autoAttackBaseHits => this is Player player ? Math.Max(1, player.GetWeaponBaseHits()) : 1;
+
+        // A command that fails as it resolves: the caster's own X01 with the failure text. Monsters
+        // stop a cast with a different timeline than players.
+        public CommandResult BuildCommandFailResult(ushort textId, bool stopCast)
+        {
+            var result = new CommandResult(Id, textId, 0);
+            result.animation = !stopCast ? ANIM_MESSAGE_ONLY : (this is Player ? ANIM_CAST_STOP : 0x7F000063);
+            return result;
+        }
+
+        // A paralyzed actor's swing, weaponskill, ability or spell fails a quarter of the time and
+        // costs nothing.
+        public bool RollParalysis()
+        {
+            return statusEffects.HasStatusEffect(StatusEffectId.Paralysis) && Dice.Shared.Next(100) < PARALYSIS_FAIL_PERCENT;
+        }
+
+        public void SendParalyzedResult(ushort commandId, bool stopCast)
+        {
+            CommandResult result = BuildCommandFailResult(TEXT_IS_PARALYZED, stopCast);
+            DoBattleAction(commandId, result.animation, result);
         }
 
         public virtual void OnAttack(State state, CommandResult action, ref CommandResult error)
@@ -1000,15 +1266,20 @@ namespace Meteor.Map.Actors
                     AddTP(TpGain.MonsterSwing);
                 else
                 {
-                    int swing = TpGain.PlayerSwing(GetMod(Modifier.Delay) / 1000.0, (int)GetMod(Modifier.StoreTp));
-                    int baseHits = this is Player player ? player.GetWeaponBaseHits() : 1;
-                    AddTP(TpGain.ForHit(swing, (int)action.hitNum, baseHits));
+                    // A trait's Store TP multiplies with gear's instead of adding to it.
+                    double weaponDelay = GetMod(Modifier.Delay) / 1000.0;
+                    double traitStoreTp = GetStatLayer("trait", (uint)Modifier.StoreTp);
+                    var storeTPPercent = (1 + (GetMod(Modifier.StoreTp) - traitStoreTp) * 0.001) * (1 + traitStoreTp * 0.001);
+                    int swing = (int)Math.Round(weaponDelay * 100 * storeTPPercent, MidpointRounding.AwayFromZero);
+                    AddTP(TpGain.ForHit(swing, (int)action.hitNum, autoAttackBaseHits));
                 }
             }
         }
 
         public virtual void OnDamageTaken(Character attacker, BattleCommand skill, CommandResult action, CommandResultContainer actionContainer = null)
         {
+            if (attacker != this)
+                lastAttackedTime = GameClock.Now;
             switch (action.hitType)
             {
                 case (HitType.Miss):
@@ -1059,6 +1330,68 @@ namespace Meteor.Map.Actors
         public bool IsEngaged()
         {
             return aiContainer.IsEngaged();
+        }
+
+        // Natural regen, per 3 s tick, as a share of max HP/MP by consecutive ticks standing still.
+        // Out of combat: 1.5% while moving or on the first still tick, then 2.5%, 4.5%, 7.5%. In
+        // combat: nothing while moving, then 1%, 3%, 6%. A tick in which we acted or were hit gives 0.
+        public static readonly double[] NATURAL_REGEN_OOC = { 0.015, 0.025, 0.045, 0.075 };
+        public static readonly double[] NATURAL_REGEN_COMBAT = { 0.01, 0.03, 0.06 };
+        public const float NATURAL_REGEN_MOVE_EPSILON = 0.1f;
+
+        public DateTime lastActionTime = DateTime.MinValue;
+        public DateTime lastAttackedTime = DateTime.MinValue;
+        private int stationaryRegenTicks;
+        private float regenLastX, regenLastY, regenLastZ;
+        private DateTime lastRegenTickTime = DateTime.MinValue;
+
+        public static double NaturalRegenPercent(int stillTicks, bool inCombat)
+        {
+            if (inCombat)
+                return stillTicks <= 0 ? 0 : NATURAL_REGEN_COMBAT[Math.Min(stillTicks, NATURAL_REGEN_COMBAT.Length) - 1];
+            return NATURAL_REGEN_OOC[Math.Min(Math.Max(stillTicks, 1), NATURAL_REGEN_OOC.Length) - 1];
+        }
+
+        // Called on the status container's 3 s tick. HP/MP only in passive mode with no DoT on; TP
+        // decays by 90 out of combat.
+        public void NaturalRegenTick()
+        {
+            DateTime now = GameClock.Now;
+            float dx = positionX - regenLastX, dy = positionY - regenLastY, dz = positionZ - regenLastZ;
+            bool moved = dx * dx + dy * dy + dz * dz > NATURAL_REGEN_MOVE_EPSILON * NATURAL_REGEN_MOVE_EPSILON;
+            regenLastX = positionX; regenLastY = positionY; regenLastZ = positionZ;
+            bool busy = lastActionTime > lastRegenTickTime || lastAttackedTime > lastRegenTickTime;
+            lastRegenTickTime = now;
+            stationaryRegenTicks = (moved || busy) ? 0 : Math.Min(stationaryRegenTicks + 1, 1000);
+
+            if (!IsAlive())
+                return;
+
+            bool inCombat = CurrentArea != null && IsInCombat();
+            if (!busy && currentMainState == SetActorStatePacket.MAIN_STATE_PASSIVE && GetMod(Modifier.RegenDown) <= 0)
+            {
+                double pct = NaturalRegenPercent(stationaryRegenTicks, inCombat);
+                if (pct > 0 && GetHP() < GetMaxHP())
+                    AddHP((int)Math.Floor(GetMaxHP() * pct) + (int)GetMod(Modifier.RestingHp));
+                if (pct > 0 && GetMP() < GetMaxMP())
+                    AddMP((int)Math.Floor(GetMaxMP() * pct) + (int)GetMod(Modifier.RestingMp));
+            }
+
+            if (!inCombat && GetTP() > 0)
+                AddTP(-90);
+        }
+
+        // Engaged with a living enemy, or on the hate list of a living mob nearby.
+        public bool IsInCombat()
+        {
+            if (IsEngaged() && target is Character t && t.IsAlive() && IsHostileTo(t))
+                return true;
+            foreach (var mob in CurrentArea.GetActorsAroundActor<BattleNpc>(this, 50))
+            {
+                if (mob.IsAlive() && mob.hateContainer != null && mob.hateContainer.HasHateForTarget(this))
+                    return true;
+            }
+            return false;
         }
 
         public bool IsPlayer()
@@ -1248,8 +1581,10 @@ namespace Meteor.Map.Actors
 
         private void DoBattleCommandFor(BattleCommand command, string folder, CommandResultContainer actions)
         {
+            lastActionTime = GameClock.Now;
             var targets = command.targetFind.GetTargets();
             bool hitTarget = false;
+            bool comboLanded = false;
 
             if (targets.Count > 0)
             {
@@ -1267,6 +1602,8 @@ namespace Meteor.Map.Actors
                         lua.LuaEngine.CallLuaBattleCommandFunction(this, command, folder, "onSkillFinish", this, chara, command, action, actions);
                         //cached script
                         //skill.CallLuaFunction(owner, "onSkillFinish", this, chara, command, action, actions);
+                        if (action.ContinuesCombo())
+                            comboLanded = true;
                         if (action.ActionLanded())
                         {
                             hitTarget = true;
@@ -1294,13 +1631,23 @@ namespace Meteor.Map.Actors
             DelMP(command.CalculateMpCost(this));
             DelTP(command.CalculateTpCost(this));
 
+            // The client shows and the server enforces a recast through the command's hotbar slot.
+            if (this is Player player && command.recastTimeMs > 0)
+            {
+                ushort slot = player.FindFirstCommandSlotById(command.id);
+                int index = slot - player.charaWork.commandBorder;
+                if (index >= 0 && index < 30)
+                {
+                    player.charaWork.parameterSave.commandSlot_recastTime[index] = Utils.UnixTimeStampUTC(GameClock.Now.AddMilliseconds(command.recastTimeMs));
+                    player.charaWork.parameterTemp.maxCommandRecastTime[index] = (ushort)command.maxRecastTimeSeconds;
+                    player.UpdateRecastTimers(new List<ushort> { slot });
+                }
+            }
+
             //Now that we know if we hit the target we can check if the combo continues
             if (this is Player)
             {
-                if (command.commandType != CommandType.AutoAttack)
-                    ((Player)this).StartRecast(command);
-
-                if (command.isCombo && hitTarget)
+                if (command.isCombo && comboLanded)
                     ((Player)this).SetCombos(command.comboNextCommandId);
                 //Only reset combo if the command is a spell or weaponskill, since abilities can be used between combo skills
                 else if (command.commandType == CommandType.Spell || command.commandType == CommandType.WeaponSkill)

@@ -1,28 +1,26 @@
-require("Global");
-require("WeaponSkill");
-require("Battle/Actions");
+require("Global")
+require("Battle/Actions")
+
+--[[
+Fallback for weaponskills without their own script: every monster TP move and any player weaponskill
+not yet written. Physical moves use the player weaponskill formula with the monster's level weapon;
+magic moves use the spell formula. skill.basePotency (100 = neutral) scales both.
+--]]
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    -- Monster TP moves have no scripts of their own.
-    if (skill.job == 0) then
-        actions.monsterMove(caster, target, skill, action, actionContainer);
-        return;
-    end
-
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	if tostring(skill.actionType) == "Magic" then
+		actions.attackSpell(caster, target, skill, action, actionContainer, {})
+	elseif tostring(skill.actionType) == "Status" then
+		action:DoAction(caster, target, skill, actionContainer)
+	else
+		actions.physicalWeaponskill(caster, target, skill, action, actionContainer, {})
+	end
+end

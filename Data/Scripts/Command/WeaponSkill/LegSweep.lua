@@ -1,26 +1,26 @@
-require("Global");
-require("WeaponSkill");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Hits enemies around the caster. Comboed from True Thrust it may Stun: a DB chance of 0 means the
+script decides, so the combo sets 1.0 and rolls it through enfeebling potency. Potency 1.0 for 1000
+TP, x0.8 as an area attack.
+--]]
+
+local params = {
+	potency = 1.0 * 0.8,
+	status = "combo",
+}
 
 function onSkillPrepare(caster, target, skill)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillStart(caster, target, skill)
-    return 0;
-end;
-
---Chance to inflict stun
-function onCombo(caster, target, skill)
-    skill.statusChance = 0.50;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate ws damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	actions.physicalWeaponskill(caster, target, skill, action, actionContainer, params)
+end

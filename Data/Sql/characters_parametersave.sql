@@ -30,6 +30,7 @@ CREATE TABLE `characters_parametersave` (
   `mpMax` smallint(6) NOT NULL,
   `mainSkill` tinyint(3) unsigned NOT NULL,
   `mainSkillLevel` smallint(6) NOT NULL,
+  `currentJob` tinyint(3) unsigned NOT NULL DEFAULT 0,
   PRIMARY KEY (`characterId`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1;
 /*!40101 SET character_set_client = @saved_cs_client */;

@@ -1,23 +1,29 @@
-require("Global");
-require("Ability");
+require("Global")
+require("Ability")
+
+--[[
+Gives every party member in range HP Boost (max HP +25%, 60 s), and the bard Battle Voice for 30 s.
+Songs cast while Battle Voice is up are doubled: Command/Magic sets tier 2 or doubles the magnitude.
+--]]
+
+local BV_SECONDS = 30
 
 function onAbilityPrepare(caster, target, ability)
-    return 0;
-end;
+	return 0
+end
 
 function onAbilityStart(caster, target, ability)
-    return 0;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --Only the bard gets the Battle Voice effect
-    if caster == target then
-        local effect = GetWorldManager():GetStatusEffect(223253);
-        effect:SetDuration(30);
-        caster.statusEffects:AddStatusEffect(effect, caster, actionContainer);
-    end
+	action:DoAction(caster, target, skill, actionContainer)
 
-    local effect = GetWorldManager():GetStatusEffect(223029);
-    effect:SetDuration(60);
-    caster.statusEffects:AddStatusEffect(effect, caster, actionContainer);
-end;
+	if caster.Id == target.Id then
+		local effect = GetWorldManager():GetStatusEffect(223253)
+		if effect ~= nil then
+			effect:SetDuration(BV_SECONDS)
+			caster.statusEffects:AddStatusEffect(effect, caster, actionContainer)
+		end
+	end
+end

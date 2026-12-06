@@ -1,49 +1,18 @@
+require("Global")
+require("Shop")
+
 --[[
-
-PopulaceShopSalesman Script
-
-Functions:
-
-welcomeTalk(sheetId, player) - Start Message
-selectMode(askMode) - Shows buy/sell modes. If askmode > 0 show guild tutorial. If askmode == -7/-8/-9 show nothing. Else show affinity/condition tutorials.
-selectModeOfClassVendor() - Opens categories for class weapons and gear
-selectModeOfMultiWeaponVendor(consumptionmenuId) - Opens categories for weapons/tools (war/magic/land/hand). Arg consumptionmenuId appends location of item repair person. -1: Ul'dah, -2: Gridania, -3: Limsa 
-selectModeOfMultiArmorVendor(consumptionmenuId) - Opens categories for armor in different slots. Arg consumptionmenuId appends location of item repair person. -1: Ul'dah, -2: Gridania, -3: Limsa 
-
-openShopBuy(player, shopPack, CurrencyItemId) - ShopPack: Items to appear in window. CurrencyItemId: What is being used to buy these items.
-selectShopBuy(player) - Call after openShopBuy() to open widget
-closeShopBuy(player) - Closes the buy window
-
-openShopSell(player) - Call this to open sell window
-selectShopSell(player) - Call after openShopSell()
-closeShopSell(player) - Closes the sell window
-
-confirmSellingItem(itemId, quality, quantity, gil) - Simple Sell confirmation window
-
-selectFacility(?, sheetId, 3) - Opens the facility chooser.
-confirmUseFacility(player, cost) - Facility cost confirm
-
-informSellPrice(1, chosenItem, price) - Shows sell confirm window. ChosenItem must be correct.
-
-startTutorial(nil, menuId) - Opens up a tutorial menu for each guild type based on menuId
-
-finishTalkTurn() - Done at the end.
-
+Shop vendors: buy and sell windows, class, weapon and armor vendor categories, crafting
+facilities and guild tutorials.
 --]]
 
-require ("Global")
-require ("Shop")
+local openShopMenu, openSellMenu
 
-shopInfo = { 
---[[ 
-    [actorclass id] = 
-        { 
-            welcomeText   - Dialog for the NPC to speak when interacting
-            menuId,       - Displays certain menu/dialog.  29-36 = DoH Facilities menus.  -1 Ul'dah, -2 Gridania, -3 Limsa.  -7/-8/-9/nil show nothing
-            shopMode,     - Type of shop. 0 = Single shop pack, 1 = Class vendor, 2 = Weapon vendor, 3 = Armor vendor, 4 = Hamlet vendor
-            shopPack{s},  - The item table index to send the client containing the list of items to display, shopmode 2/3 have a static list
-        }
---]]
+local shopInfo = {
+-- [actorClassId] = {welcomeText, menuId, shopMode, shopPack(s)}
+-- menuId: 29-36 crafting facility menus; -1/-2/-3 Ul'dah/Gridania/Limsa repair NPC; -7/-8/-9/nil none.
+-- shopMode: 0 single pack, 1 class vendor, 2 weapon vendor, 3 armor vendor, 4 hamlet vendor.
+-- shopPack: the item table index sent to the client; modes 2 and 3 use a static list.
 [1000159] = {34, 36, 0, 1016},
 [1000163] = {49, 31, 0, 1017},
 [1000165] = {74, -8, 0, 1019},
@@ -147,7 +116,7 @@ shopInfo = {
 [1600070] = {241, -8, 0, 5008},
 [1600071] = {242, -8, 0, 5008},
 [1600072] = {243, -8, 0, 5008},
-[1600073] = {244, -8, 1, 5009}, 
+[1600073] = {244, -8, 1, 5009},
 [1600074] = {245, -8, 1, 5015},
 [1600075] = {246, -8, 1, 5021},
 [1600076] = {247, -8, 1, 5027},
@@ -200,7 +169,7 @@ shopInfo = {
 }
 
 
-shopRange = {  --shopRangeStart, shopRangeEnd
+local shopRange = {  --shopRangeStart, shopRangeEnd
 [101] = {101001, 101010};
 [102] = {102001, 102010};
 [103] = {103001, 103010};
@@ -444,212 +413,220 @@ shopRange = {  --shopRangeStart, shopRangeEnd
 
 
 function init(npc)
-    return false, false, 0, 0;  
+	return false, false, 0, 0
 end
 
 function onEventStarted(player, npc, triggerName)
+	local facilityChoice
+	local errorMsg
 
-    npcId = npc:GetActorClassId();
-    
-    if shopInfo[npcId] == nil then
-        errorMsg = string.format("This PopulaceShopSalesman actor has no shop set. Actor Class Id: %s", npcId);
-        player:SendMessage(MESSAGE_TYPE_SYSTEM_ERROR, "", errorMsg );
-        player:EndEvent();
-        return;
-    end;
-    
-    local shopCurrency = 1000001;
-    local welcomeText = 1;
-    local menuId = shopInfo[npcId][2];
-    local shopCategory = shopInfo[npcId][3];
+	local npcId = npc:GetActorClassId()
 
-    local itemShop = 0;
-    local classShop = 1;
-    local weaponShop = 2;
-    local armorShop = 3;
-    local hamletShop = 4;
-    
-    local weaponShopPack = {5001,5002,5007,5008};
-    local armorShopPack = {5004,5005,5006,5003}; 
-    
-    local menuBuy = 1;
-    local menuBuyCount = 1;                             -- For Shops with multiple buying categories
-    local menuSell = 2;
-    local menuFacility = 3;
-    local menuTutorial = 4;
-    local menuClose = -3;
-    local menuHasFacility = false;
-    local menuHasTutorial = false;
-    
-    local shopPack = shopInfo[npcId][4];                -- Starting value for the shopPack of the current NPC Actor
-    local chosenShopPackage = 0;                        -- Var to send to openShopMenu() once desired shopPack is determined
-    local choice; 
+	if shopInfo[npcId] == nil then
+		errorMsg = string.format("This PopulaceShopSalesman actor has no shop set. Actor Class Id: %s", npcId)
+		player:SendMessage(MESSAGE_TYPE_SYSTEM_ERROR, "", errorMsg )
+		player:EndEvent()
+		return
+	end
 
-    callClientFunction(player, "welcomeTalk", shopInfo[npcId][welcomeText], player);
-    
-    while (true) do
-           
-        if (shopCategory == itemShop) then         
-            choice = callClientFunction(player, "selectMode", menuId);
-            menuHasFacility = true;
-            menuHasTutorial = true;
-        elseif (shopCategory == classShop) then   
-            choice = callClientFunction(player, "selectModeOfClassVendor");                  
-            menuBuyCount = 6;
-            menuSell = 0;
-        elseif (shopCategory == weaponShop) then    
-            choice = callClientFunction(player, "selectModeOfMultiWeaponVendor", menuId);   
-            menuBuyCount = 4;
-            menuSell = 0;
-        elseif (shopCategory == armorShop) then     
-            choice = callClientFunction(player, "selectModeOfMultiArmorVendor", menuId);    
-            menuBuyCount = 4;
-            menuSell = 0;   
-        elseif (shopCategory == hamletShop) then
-            choice = callClientFunction(player, "selectMode", menuId);
+	local shopCurrency = 1000001
+	local welcomeText = 1
+	local menuId = shopInfo[npcId][2]
+	local shopCategory = shopInfo[npcId][3]
 
-            local hamletRegion = shopPack; 
-            local hamletPackAleport = {5117, 5122, 5123};
-            local hamletPackHyrstmill = {5117, 5118, 5119};
-            local hamletPackGoldenBazaar = {5117, 5120, 5121};
-            local hamletLevel = 3;   -- Defaulting to highest value for now
-            
-            if hamletRegion == 5122 then -- Aleport 
-                -- hamletLevel = GetHamletStatus(idAleport);
-                shopPack = hamletPackAleport[hamletLevel] or 5117;
-            elseif hamletRegion == 5118 then -- Hyrstmill
-                -- hamletLevel = GetHamletStatus(idHyrstmill);
-                shopPack = hamletPackHyrstmill[hamletLevel] or 5117;
-            elseif hamletRegion == 5120 then -- The Golden Bazaar           
-                -- hamletLevel = GetHamletStatus(idGoldenBazaar);
-                shopPack = hamletPackGoldenBazaar[hamletLevel] or 5117;
-            end
-        end
+	local itemShop = 0
+	local classShop = 1
+	local weaponShop = 2
+	local armorShop = 3
+	local hamletShop = 4
 
-        
-        if choice and (choice >= menuBuy and choice <= menuBuyCount) then
-                --player:SendMessage(0x20,"", "Menu option: "..choice);
-                
-                if (shopCategory == weaponShop) then
-                    chosenShopPackage = weaponShopPack[choice];
-                elseif (shopCategory == armorShop) then
-                    chosenShopPackage = armorShopPack[choice];
-                else
-                    chosenShopPackage = ((shopPack-1) + choice);
-                end
+	local weaponShopPack = {5001,5002,5007,5008}
+	local armorShopPack = {5004,5005,5006,5003}
 
-                openShopMenu(
-                    player, 
-                    menuId, 
-                    chosenShopPackage, 
-                    shopRange[chosenShopPackage][1],
-                    shopRange[chosenShopPackage][2], 
-                    shopCurrency
-                );                
-                    
-        elseif (choice == menuSell) then
-            openSellMenu(player);
-            
-        elseif (choice == menuFacility) and (menuHasFacility == true) then
-            if menuId > 0 then
-                local classFacility = (shopInfo[npcId][1] + 1) or 35;
-                facilityChoice = callClientFunction(player, "selectFacility", nil, classFacility, 3);
-                
-                if facilityChoice == 1 then 
-                    callClientFunction(player, "confirmUseFacility", player, 200);
-                elseif facilityChoice == 2 then 
-                    callClientFunction(player, "confirmUseFacility", player, 400);
-                elseif facilityChoice == 3 then 
-                    callClientFunction(player, "confirmUseFacility", player, 1000);           
-                end
-            end        
-        elseif (choice == menuTutorial) and (menuHasTutorial == true) then
-            callClientFunction(player, "startTutorial", nil, menuId);            
-        end 
-        
-        if (choice == menuClose or choice == nil) then
-            break;  
-        end 
-    end
-    
-    callClientFunction(player, "finishTalkTurn", player);
-    player:EndEvent();
-    
+	local menuBuy = 1
+	local menuBuyCount = 1                             -- For Shops with multiple buying categories
+	local menuSell = 2
+	local menuFacility = 3
+	local menuTutorial = 4
+	local menuClose = -3
+	local menuHasFacility = false
+	local menuHasTutorial = false
+
+	local shopPack = shopInfo[npcId][4]                -- Starting value for the shopPack of the current NPC Actor
+	local chosenShopPackage = 0                        -- Var to send to openShopMenu() once desired shopPack is determined
+	local choice
+
+	callClientFunction(player, "welcomeTalk", shopInfo[npcId][welcomeText], player)
+
+	while true do
+
+		if shopCategory == itemShop then
+			choice = callClientFunction(player, "selectMode", menuId)
+			menuHasFacility = true
+			menuHasTutorial = true
+		elseif shopCategory == classShop then
+			choice = callClientFunction(player, "selectModeOfClassVendor")
+			menuBuyCount = 6
+			menuSell = 0
+		elseif shopCategory == weaponShop then
+			choice = callClientFunction(player, "selectModeOfMultiWeaponVendor", menuId)
+			menuBuyCount = 4
+			menuSell = 0
+		elseif shopCategory == armorShop then
+			choice = callClientFunction(player, "selectModeOfMultiArmorVendor", menuId)
+			menuBuyCount = 4
+			menuSell = 0
+		elseif shopCategory == hamletShop then
+			choice = callClientFunction(player, "selectMode", menuId)
+
+			local hamletRegion = shopPack
+			local hamletPackAleport = {5117, 5122, 5123}
+			local hamletPackHyrstmill = {5117, 5118, 5119}
+			local hamletPackGoldenBazaar = {5117, 5120, 5121}
+			local hamletLevel = 3   -- Defaulting to highest value for now
+
+			if hamletRegion == 5122 then -- Aleport
+				-- hamletLevel = GetHamletStatus(idAleport);
+				shopPack = hamletPackAleport[hamletLevel] or 5117
+			elseif hamletRegion == 5118 then -- Hyrstmill
+				-- hamletLevel = GetHamletStatus(idHyrstmill);
+				shopPack = hamletPackHyrstmill[hamletLevel] or 5117
+			elseif hamletRegion == 5120 then -- The Golden Bazaar
+				-- hamletLevel = GetHamletStatus(idGoldenBazaar);
+				shopPack = hamletPackGoldenBazaar[hamletLevel] or 5117
+			end
+		end
+
+
+		if choice and (choice >= menuBuy and choice <= menuBuyCount) then
+				--player:SendMessage(0x20,"", "Menu option: "..choice);
+
+				if shopCategory == weaponShop then
+					chosenShopPackage = weaponShopPack[choice]
+				elseif shopCategory == armorShop then
+					chosenShopPackage = armorShopPack[choice]
+				else
+					chosenShopPackage = ((shopPack-1) + choice)
+				end
+
+				openShopMenu(
+					player,
+					menuId,
+					chosenShopPackage,
+					shopRange[chosenShopPackage][1],
+					shopRange[chosenShopPackage][2],
+					shopCurrency
+				)
+
+		elseif choice == menuSell then
+			openSellMenu(player)
+
+		elseif (choice == menuFacility) and (menuHasFacility == true) then
+			if menuId > 0 then
+				local classFacility = (shopInfo[npcId][1] + 1) or 35
+				facilityChoice = callClientFunction(player, "selectFacility", nil, classFacility, 3)
+
+				if facilityChoice == 1 then
+					callClientFunction(player, "confirmUseFacility", player, 200)
+				elseif facilityChoice == 2 then
+					callClientFunction(player, "confirmUseFacility", player, 400)
+				elseif facilityChoice == 3 then
+					callClientFunction(player, "confirmUseFacility", player, 1000)
+				end
+			end
+		elseif (choice == menuTutorial) and (menuHasTutorial == true) then
+			callClientFunction(player, "startTutorial", nil, menuId)
+		end
+
+		if choice == menuClose or choice == nil then
+			break
+		end
+	end
+
+	callClientFunction(player, "finishTalkTurn", player)
+	player:EndEvent()
+
 end
-   
+
 
 
 function openShopMenu(player, menuId, shopPack, itemRangeStart, itemRangeEnd, shopCurrency)
+	local itemChosen
 
-    callClientFunction(player, "openShopBuy", player, shopPack, shopCurrency);
-    
-    player:SendMessage(0x20, "", "shopPack: "..shopPack.."   Range: "..itemRangeStart.."-"..itemRangeEnd);
+	callClientFunction(player, "openShopBuy", player, shopPack, shopCurrency)
 
-    while (true) do     
-        buyResult, quantity = callClientFunction(player, "selectShopBuy", player);
-        
-        if (buyResult == 0) then
-            callClientFunction(player, "closeShopBuy", player);                 
-            break;
-        else
-            if itemRangeStart and itemRangeEnd then
-                itemChosen =  (itemRangeStart - 1) + buyResult;
-                
-                if (((itemRangeStart-1) + itemChosen) < itemRangeStart) or (itemChosen > itemRangeEnd) then
-                        player:SendMessage(0x20, "", "[ERROR] Client selected item exceeds the valid range.");
-                        callClientFunction(player, "finishTalkTurn", player);
-                        player:EndEvent();
-                        return;
-                else
-                    player:SendMessage(0x20, "", "Item chosen: " .. itemChosen .. "  Quantity: ".. quantity);
+	player:SendMessage(0x20, "", "shopPack: "..shopPack.."   Range: "..itemRangeStart.."-"..itemRangeEnd)
 
-                    --[[
+	while true do
+		buyResult, quantity = callClientFunction(player, "selectShopBuy", player)
+
+		if buyResult == 0 then
+			callClientFunction(player, "closeShopBuy", player)
+			break
+		else
+			if itemRangeStart and itemRangeEnd then
+				itemChosen =  (itemRangeStart - 1) + buyResult
+
+				if (((itemRangeStart-1) + itemChosen) < itemRangeStart) or (itemChosen > itemRangeEnd) then
+						player:SendMessage(0x20, "", "[ERROR] Client selected item exceeds the valid range.")
+						callClientFunction(player, "finishTalkTurn", player)
+						player:EndEvent()
+						return
+				else
+					player:SendMessage(0x20, "", "Item chosen: " .. itemChosen .. "  Quantity: ".. quantity)
+
+					--[[
                         TO-DO:  Request item information from server table and throw result to purchaseItem()
 
                         requestItem = GetItemShopInfoThing(itemChosen);
                         purchaseItem(player, INVENTORY_NORMAL, requestItem.id, quantity, requestItem.quality, requestItem.price, shopCurrency);
                     --]]
-                end
-            end
-            
-        end  
-    end
- 
+				end
+			end
+
+		end
+	end
+
 end
 
 
 
 function openSellMenu(player)
-    callClientFunction(player, "openShopSell", player);
+	local sellItemSlot
+	local gItemPrice
+	local gItemQuality
+	local gItemSellId
+	local itemToSell
+	callClientFunction(player, "openShopSell", player)
 
-    while (true) do     
-        sellResult, sellQuantity, sellState, unknown, sellItemSlot = callClientFunction(player, "selectShopSell", player);
-            
-        if (sellResult == nil) then
-            callClientFunction(player, "closeShopSell", player);                    
-            break;
-        else
-            if sellState == 1 then
-                itemToSell = player:GetItemPackage(INVENTORY_NORMAL):GetItemAtSlot(sellItemSlot-1);
-                gItemSellId = itemToSell.itemId; 
-                gItemQuality = itemToSell.quality;
-                gItemPrice = GetItemGamedata(gItemSellId);
-                gItemPrice = gItemPrice.sellPrice;
-                
-                
-                if gItemQuality == 2 then       -- +1
-                    gItemPrice = (math.floor(gItemPrice * 1.10));
-                elseif gItemQuality == 3 then   -- +2
-                    gItemPrice = (math.floor(gItemPrice * 1.25));
-                elseif gItemQuality == 4 then   -- +3
-                    gItemPrice = (math.floor(gItemPrice * 1.50));
-                end
+	while true do
+		sellResult, sellQuantity, sellState, unknown, sellItemSlot = callClientFunction(player, "selectShopSell", player)
 
-                callClientFunction(player, "informSellPrice", 1, sellItemSlot, gItemPrice);
+		if sellResult == nil then
+			callClientFunction(player, "closeShopSell", player)
+			break
+		else
+			if sellState == 1 then
+				itemToSell = player:GetItemPackage(INVENTORY_NORMAL):GetItemAtSlot(sellItemSlot-1)
+				gItemSellId = itemToSell.itemId
+				gItemQuality = itemToSell.quality
+				gItemPrice = GetItemGamedata(gItemSellId)
+				gItemPrice = gItemPrice.sellPrice
 
-            elseif sellState == nil then
-                sellItem(player, gItemSellId, sellQuantity, gItemQuality, gItemPrice, sellItemSlot-1, shopCurrency);
-            end
-        end
-    end
+
+				if gItemQuality == 2 then       -- +1
+					gItemPrice = (math.floor(gItemPrice * 1.10))
+				elseif gItemQuality == 3 then   -- +2
+					gItemPrice = (math.floor(gItemPrice * 1.25))
+				elseif gItemQuality == 4 then   -- +3
+					gItemPrice = (math.floor(gItemPrice * 1.50))
+				end
+
+				callClientFunction(player, "informSellPrice", 1, sellItemSlot, gItemPrice)
+
+			elseif sellState == nil then
+				sellItem(player, gItemSellId, sellQuantity, gItemQuality, gItemPrice, sellItemSlot-1, shopCurrency)
+			end
+		end
+	end
 end

@@ -20,7 +20,9 @@ along with Project Meteor Server. If not, see <https:www.gnu.org/licenses/>.
 */
 
 using MySql.Data.MySqlClient;
+using Meteor.Map.packets.send.actor;
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using Meteor.Common;
 using Meteor.Map.utils;
@@ -85,13 +87,20 @@ namespace Meteor.Map
                 {
                     conn.Open();
 
+                    // isTemplate (sheet template rows that are never offered) is newer than the table;
+                    // without it, templates are recognised by minLevel 0 as before.
+                    bool hasTemplateFlag;
+                    using (MySqlCommand check = new MySqlCommand("SHOW COLUMNS FROM gamedata_quests LIKE 'isTemplate'", conn))
+                    using (MySqlDataReader checkReader = check.ExecuteReader())
+                        hasTemplateFlag = checkReader.Read();
+
                     string query = @"
                                 SELECT
                                 id,
                                 className,
                                 questName,
                                 prerequisite,
-                                minLevel
+                                minLevel" + (hasTemplateFlag ? ", isTemplate" : "") + @"
                                 FROM gamedata_quests
                                 ";
 
@@ -106,10 +115,12 @@ namespace Meteor.Map
                             string name = reader.GetString("questName");
                             uint prerequisite = reader.GetUInt32("prerequisite");
                             ushort minLevel = reader.GetUInt16("minLevel");
-                            //ushort minRank = reader.GetUInt16("minGCRank");
-                            gamedataQuests.Add(questId, new QuestGameData(questId, code, name, prerequisite, minLevel, 0));
+                            bool isTemplate = hasTemplateFlag ? reader.GetBoolean("isTemplate") : minLevel == 0;
+                            gamedataQuests.Add(questId, new QuestGameData(questId, code, name, prerequisite, minLevel, 0, isTemplate));
                         }
                     }
+
+                    LoadQuestGating(conn, gamedataQuests);
                 }
                 catch (MySqlException e)
                 {
@@ -122,6 +133,95 @@ namespace Meteor.Map
 
                 return gamedataQuests;
             }
+        }
+
+        // Offer gating: class scope, class/job, Grand Company, any-of prerequisites. Each table is
+        // optional; without it a quest keeps the gamedata_quests gating.
+        private static void LoadQuestGating(MySqlConnection conn, Dictionary<uint, QuestGameData> quests)
+        {
+            if (TableExists(conn, "gamedata_quest_gating"))
+            {
+                using (MySqlCommand cmd = new MySqlCommand("SELECT questId, classScope, requiredClass, secondClass, secondClassLevel, requireJob, grandCompany, minGCRank FROM gamedata_quest_gating", conn))
+                using (MySqlDataReader reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        if (!quests.TryGetValue(reader.GetUInt32("questId"), out QuestGameData q))
+                            continue;
+                        q.ClassScope = reader.GetByte("classScope");
+                        q.RequiredClass = reader.GetByte("requiredClass");
+                        q.SecondClass = reader.GetByte("secondClass");
+                        q.SecondClassLevel = reader.GetByte("secondClassLevel");
+                        q.RequireJob = reader.GetBoolean("requireJob");
+                        q.GrandCompany = reader.GetByte("grandCompany");
+                        q.MinGCRank = reader.GetByte("minGCRank");
+                    }
+                }
+            }
+
+            if (TableExists(conn, "gamedata_quest_prerequisites"))
+            {
+                using (MySqlCommand cmd = new MySqlCommand("SELECT questId, prerequisite FROM gamedata_quest_prerequisites", conn))
+                using (MySqlDataReader reader = cmd.ExecuteReader())
+                {
+                    while (reader.Read())
+                    {
+                        if (!quests.TryGetValue(reader.GetUInt32("questId"), out QuestGameData q))
+                            continue;
+                        if (q.Prerequisites == null)
+                            q.Prerequisites = new List<uint>();
+                        q.Prerequisites.Add(reader.GetUInt32("prerequisite"));
+                    }
+                }
+            }
+        }
+
+        private static bool TableExists(MySqlConnection conn, string table)
+        {
+            using (MySqlCommand check = new MySqlCommand("SHOW TABLES LIKE @table", conn))
+            {
+                check.Parameters.AddWithValue("@table", table);
+                using (MySqlDataReader reader = check.ExecuteReader())
+                    return reader.Read();
+            }
+        }
+
+        // gamedata_model_size (Data/Sql/Seed/seed_model_size.sql); empty if the table is missing.
+        public static Dictionary<uint, ModelSizeRow> GetModelSizeGamedata()
+        {
+            var sizes = new Dictionary<uint, ModelSizeRow>();
+            using (var conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    string query = @"SELECT modelId, scale0, scale1, scale2, scale3, scale4, scale5, scale6, scale7,
+                                     bodyRadius, pickRadius, flyer FROM gamedata_model_size";
+                    using (MySqlCommand cmd = new MySqlCommand(query, conn))
+                    using (MySqlDataReader reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            var row = new ModelSizeRow();
+                            for (int i = 0; i < row.Scales.Length; i++)
+                                row.Scales[i] = reader.GetInt16("scale" + i);
+                            row.BodyRadius = reader.GetByte("bodyRadius");
+                            row.PickRadius = reader.GetByte("pickRadius");
+                            row.Flyer = reader.GetByte("flyer") != 0;
+                            sizes[reader.GetUInt32("modelId")] = row;
+                        }
+                    }
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error("Model sizes not loaded, every body radius is the default (apply Data/Sql/Seed/seed_model_size.sql): {0}", e.Message);
+                }
+                finally
+                {
+                    conn.Dispose();
+                }
+            }
+            return sizes;
         }
 
         public static Dictionary<uint, ItemData> GetItemGamedata()
@@ -282,6 +382,40 @@ namespace Meteor.Map
                 }
 
                 return gamedataGuildleves;
+            }
+        }
+
+        public static Dictionary<uint, PassiveGuildleveData> GetPassiveGuildleveGamedata()
+        {
+            using (var conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                Dictionary<uint, PassiveGuildleveData> gamedataPassiveGuildleves = new Dictionary<uint, PassiveGuildleveData>();
+
+                try
+                {
+                    conn.Open();
+
+                    MySqlCommand cmd = new MySqlCommand("SELECT * FROM gamedata_passivegl_craft", conn);
+
+                    using (MySqlDataReader reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            PassiveGuildleveData passiveGL = new PassiveGuildleveData(reader);
+                            gamedataPassiveGuildleves.Add(passiveGL.id, passiveGL);
+                        }
+                    }
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error(e.ToString());
+                }
+                finally
+                {
+                    conn.Dispose();
+                }
+
+                return gamedataPassiveGuildleves;
             }
         }
 
@@ -451,7 +585,8 @@ namespace Meteor.Map
                     query = @"
                     UPDATE characters_parametersave SET 
                     mainSkill = @classId,
-                    mainSkillLevel = @classLevel
+                    mainSkillLevel = @classLevel,
+                    currentJob = @jobId
                     WHERE characterId = @charaId
                     ";
 
@@ -459,6 +594,7 @@ namespace Meteor.Map
                     cmd.Parameters.AddWithValue("@charaId", player.Id);
                     cmd.Parameters.AddWithValue("@classId", player.charaWork.parameterSave.state_mainSkill[0]);
                     cmd.Parameters.AddWithValue("@classLevel", player.charaWork.parameterSave.state_mainSkillLevel);
+                    cmd.Parameters.AddWithValue("@jobId", player.currentJob);
 
                     cmd.ExecuteNonQuery();
                 }
@@ -544,6 +680,35 @@ namespace Meteor.Map
                     cmd.Parameters.AddWithValue("@charaId", player.Id);
                     cmd.Parameters.AddWithValue("@playtime", player.GetPlayTime(true));
 
+                    cmd.ExecuteNonQuery();
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error(e.ToString());
+                }
+                finally
+                {
+                    conn.Dispose();
+                }
+            }
+        }
+
+        public static void SavePlayerGrandCompany(Player player)
+        {
+            using (MySqlConnection conn = new MySqlConnection(string.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    MySqlCommand cmd = new MySqlCommand(@"
+                    UPDATE characters SET
+                    gcCurrent = @gc, gcLimsaRank = @limsa, gcGridaniaRank = @gridania, gcUldahRank = @uldah
+                    WHERE id = @charaId", conn);
+                    cmd.Parameters.AddWithValue("@charaId", player.Id);
+                    cmd.Parameters.AddWithValue("@gc", player.gcCurrent);
+                    cmd.Parameters.AddWithValue("@limsa", player.gcRankLimsa);
+                    cmd.Parameters.AddWithValue("@gridania", player.gcRankGridania);
+                    cmd.Parameters.AddWithValue("@uldah", player.gcRankUldah);
                     cmd.ExecuteNonQuery();
                 }
                 catch (MySqlException e)
@@ -724,6 +889,89 @@ namespace Meteor.Map
             }
         }
 
+        private static void ExecuteLocalGuildleveQuery(string query, Player player, uint questId, int slot, bool isAbandoned, bool isCompleted)
+        {
+            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    MySqlCommand cmd = new MySqlCommand(query, conn);
+                    cmd.Parameters.AddWithValue("@charaId", player.Id);
+                    cmd.Parameters.AddWithValue("@slot", slot);
+                    cmd.Parameters.AddWithValue("@questId", questId);
+                    cmd.Parameters.AddWithValue("@abandoned", isAbandoned);
+                    cmd.Parameters.AddWithValue("@completed", isCompleted);
+                    cmd.ExecuteNonQuery();
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error(e.ToString());
+                }
+                finally
+                {
+                    conn.Dispose();
+                }
+            }
+        }
+
+        // slot is the playerWork.questGuildleve index (0-7); questId is the full 120xxx id.
+        public static void SaveLocalGuildleve(Player player, uint questId, int slot)
+        {
+            ExecuteLocalGuildleveQuery(@"
+                    DELETE FROM characters_quest_guildleve_local WHERE characterId = @charaId AND slot = @slot;
+                    INSERT INTO characters_quest_guildleve_local
+                    (characterId, slot, questId, abandoned, completed)
+                    VALUES
+                    (@charaId, @slot, @questId, @abandoned, @completed)
+                    ", player, questId, slot, false, false);
+        }
+
+        public static void MarkLocalGuildleve(Player player, uint questId, bool isAbandoned, bool isCompleted)
+        {
+            ExecuteLocalGuildleveQuery(@"
+                    UPDATE characters_quest_guildleve_local
+                    SET abandoned = @abandoned, completed = @completed
+                    WHERE characterId = @charaId AND questId = @questId
+                    ", player, questId, 0, isAbandoned, isCompleted);
+        }
+
+
+        public static void SaveLocalGuildleveData(Player player, uint questId, string questData)
+        {
+            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    MySqlCommand cmd = new MySqlCommand(@"
+                        UPDATE characters_quest_guildleve_local
+                        SET questData = @questData
+                        WHERE characterId = @charaId AND questId = @questId", conn);
+                    cmd.Parameters.AddWithValue("@charaId", player.Id);
+                    cmd.Parameters.AddWithValue("@questId", questId);
+                    cmd.Parameters.AddWithValue("@questData", questData);
+                    cmd.ExecuteNonQuery();
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error(e.ToString());
+                }
+                finally
+                {
+                    conn.Dispose();
+                }
+            }
+        }
+
+        public static void RemoveLocalGuildleve(Player player, uint questId)
+        {
+            ExecuteLocalGuildleveQuery(@"
+                    DELETE FROM characters_quest_guildleve_local
+                    WHERE characterId = @charaId AND questId = @questId
+                    ", player, questId, 0, false, false);
+        }
+
         public static void SaveGuildleve(Player player, uint glId, int slot)
         {
             string query;
@@ -751,6 +999,34 @@ namespace Meteor.Map
                     cmd.Parameters.AddWithValue("@abandoned", 0);
                     cmd.Parameters.AddWithValue("@completed", 0);
 
+                    cmd.ExecuteNonQuery();
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error(e.ToString());
+                }
+                finally
+                {
+                    conn.Dispose();
+                }
+            }
+        }
+
+        // The journal lists leves only up to the first empty slot, so slots are kept packed.
+        public static void SetGuildleveSlot(Player player, uint glId, int slot, bool isLocal)
+        {
+            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    string query = isLocal
+                        ? "UPDATE characters_quest_guildleve_local SET slot = @slot WHERE characterId = @charaId AND questId = @id"
+                        : "UPDATE characters_quest_guildleve_regional SET slot = @slot WHERE characterId = @charaId AND guildleveId = @id";
+                    MySqlCommand cmd = new MySqlCommand(query, conn);
+                    cmd.Parameters.AddWithValue("@charaId", player.Id);
+                    cmd.Parameters.AddWithValue("@id", glId);
+                    cmd.Parameters.AddWithValue("@slot", slot);
                     cmd.ExecuteNonQuery();
                 }
                 catch (MySqlException e)
@@ -928,6 +1204,12 @@ namespace Meteor.Map
                             player.oldPositionZ = player.positionZ = reader.GetFloat(3);
                             player.oldRotation = player.rotation = reader.GetFloat(4);
                             player.currentMainState = reader.GetUInt16(5);
+                            // Logged out KO'd: spawn passive and replay the death after the zone-in.
+                            if (player.currentMainState == SetActorStatePacket.MAIN_STATE_DEAD || player.currentMainState == SetActorStatePacket.MAIN_STATE_DEAD2)
+                            {
+                                player.currentMainState = SetActorStatePacket.MAIN_STATE_PASSIVE;
+                                player.pendingDeathReplay = true;
+                            }
                             player.IsZoneing = true;
                             player.gcCurrent = reader.GetByte(7);
                             player.gcRankLimsa = reader.GetByte(8);
@@ -1083,7 +1365,8 @@ namespace Meteor.Map
                         hpMax,
                         mp,
                         mpMax,
-                        mainSkill
+                        mainSkill,
+                        currentJob
                         FROM characters_parametersave WHERE characterId = @charId";
 
                     cmd = new MySqlCommand(query, conn);
@@ -1099,6 +1382,10 @@ namespace Meteor.Map
 
                             player.charaWork.parameterSave.state_mainSkill[0] = reader.GetByte(4);
                             player.charaWork.parameterSave.state_mainSkillLevel = player.charaWork.battleSave.skillLevel[reader.GetByte(4) - 1];
+                            // A job only counts on its own class.
+                            byte jobId = reader.GetByte(5);
+                            if (jobId != 0 && Player.ConvertClassIdToJobId(reader.GetByte(4)) == jobId)
+                                player.currentJob = jobId;
                         }
                     }
 
@@ -1346,20 +1633,44 @@ namespace Meteor.Map
                         SELECT 
                         slot,
                         questId,
+                        questData,
                         abandoned,
                         completed  
-                        FROM characters_quest_guildleve_local WHERE characterId = @charId";
+                        FROM characters_quest_guildleve_local WHERE characterId = @charId
+                        ORDER BY slot";
 
                     cmd = new MySqlCommand(query, conn);
                     cmd.Parameters.AddWithValue("@charId", player.Id);
+                    var movedLocal = new List<(uint, int)>();
+                    int nextLocal = 0;
                     using (MySqlDataReader reader = cmd.ExecuteReader())
                     {
                         while (reader.Read())
                         {
-                            int index = reader.GetUInt16(0);
-                            player.playerWork.questGuildleve[index] = 0xA0F00000 | reader.GetUInt32(1);
+                            if (nextLocal >= player.playerWork.questGuildleve.Length)
+                                break;
+                            int index = nextLocal++;
+                            uint localQuestId = reader.GetUInt32(1);
+                            if (reader.GetUInt16(0) != index)
+                                movedLocal.Add((localQuestId, index));
+                            player.playerWork.questGuildleve[index] = 0xA0F00000 | localQuestId;
+
+                            // The journal reads local leves from work.guildleveId[8 + slot] as id - 120000.
+                            int workSlot = Player.LOCAL_GUILDLEVE_FIRST_SLOT + index;
+                            player.work.guildleveId[workSlot] = (ushort)(localQuestId - Player.LOCAL_GUILDLEVE_ID_BASE);
+                            player.work.guildleveDone[workSlot] = !reader.IsDBNull(3) && reader.GetBoolean(3);
+                            player.work.guildleveChecked[workSlot] = !reader.IsDBNull(4) && reader.GetBoolean(4);
+
+                            string questData = reader.IsDBNull(2) ? null : reader.GetString(2);
+                            player.passiveGuildleves[index] = PassiveGuildleve.Create(player, localQuestId, 0, questData);
                         }
                     }
+
+                    foreach (var (questId, slot) in movedLocal)
+                        SetGuildleveSlot(player, questId, slot, true);
+
+                    // Leve history: "previously completed" on cards and the questCompleteG bits.
+                    player.LoadGuildleveHistory();
 
                     //Load Regional Guildleve Quests
                     query = @"
@@ -1368,20 +1679,52 @@ namespace Meteor.Map
                         guildleveId,
                         abandoned,
                         completed  
-                        FROM characters_quest_guildleve_regional WHERE characterId = @charId";
+                        FROM characters_quest_guildleve_regional WHERE characterId = @charId
+                        ORDER BY slot";
 
                     cmd = new MySqlCommand(query, conn);
                     cmd.Parameters.AddWithValue("@charId", player.Id);
+                    // A leve can't still be running at login: one left active (logged out or the server
+                    // stopped mid-leve) has failed, as zoning or logging out fails it.
+                    var interrupted = new List<uint>();
+                    var moved = new List<(uint, int)>();
+                    // A completed leve leaves the journal once its rewards are collected; one with none
+                    // waiting at an aetheryte was collected, and the history already holds it.
+                    var pending = new HashSet<uint>(GetPendingGuildleveRewards(player).Select(r => r.glId));
+                    var collected = new List<uint>();
+                    int nextSlot = 0;
                     using (MySqlDataReader reader = cmd.ExecuteReader())
                     {
                         while (reader.Read())
                         {
-                            int index = reader.GetUInt16(0);
-                            player.work.guildleveId[index] = reader.GetUInt16(1);
+                            uint rowId = reader.GetUInt16(1);
+                            if (reader.GetBoolean(2) && reader.GetBoolean(3) && !pending.Contains(rowId))
+                            {
+                                collected.Add(rowId);
+                                continue;
+                            }
+                            if (nextSlot >= Player.LOCAL_GUILDLEVE_FIRST_SLOT)
+                                break;
+                            int index = nextSlot++;
+                            player.work.guildleveId[index] = (ushort)rowId;
+                            if (reader.GetUInt16(0) != index)
+                                moved.Add((player.work.guildleveId[index], index));
                             player.work.guildleveDone[index] = reader.GetBoolean(2);
                             player.work.guildleveChecked[index] = reader.GetBoolean(3);
+                            if (!player.work.guildleveDone[index] && player.work.guildleveChecked[index])
+                            {
+                                player.work.guildleveDone[index] = true;
+                                player.work.guildleveChecked[index] = false;
+                                interrupted.Add(player.work.guildleveId[index]);
+                            }
                         }
                     }
+                    foreach (uint glId in interrupted)
+                        MarkGuildleve(player, glId, true, false);
+                    foreach (var (glId, slot) in moved)
+                        SetGuildleveSlot(player, glId, slot, false);
+                    foreach (uint glId in collected)
+                        RemoveGuildleve(player, glId);
 
                     //Load NPC Linkshell
                     query = @"
@@ -1594,6 +1937,7 @@ namespace Meteor.Map
             }
 
         }
+        //Saves one action bar slot (0-29) of classId's bar; commandId 0 deletes it.
         public static void EquipAbility(Player player, byte classId, ushort hotbarSlot, uint commandId, uint recastTime)
         {
             commandId &= 0xFFFF;
@@ -1638,11 +1982,11 @@ namespace Meteor.Map
                 }
             }
             else
-                UnequipAbility(player, hotbarSlot);
+                UnequipAbility(player, classId, hotbarSlot);
         }
 
         //Unequipping is done by sending an equip packet with 0xA0F00000 as the ability and the hotbar slot of the action being unequipped
-        public static void UnequipAbility(Player player, ushort hotbarSlot)
+        public static void UnequipAbility(Player player, byte classId, ushort hotbarSlot)
         {
             using (MySqlConnection conn = new MySqlConnection(
                     String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}",
@@ -1664,7 +2008,7 @@ namespace Meteor.Map
                         ";
                     cmd = new MySqlCommand(query, conn);
                     cmd.Parameters.AddWithValue("@charId", player.Id);
-                    cmd.Parameters.AddWithValue("@classId", player.charaWork.parameterSave.state_mainSkill[0]);
+                    cmd.Parameters.AddWithValue("@classId", classId);
                     cmd.Parameters.AddWithValue("@hotbarSlot", hotbarSlot);
                     cmd.ExecuteNonQuery();
                 }
@@ -1680,44 +2024,58 @@ namespace Meteor.Map
 
         }
 
+        //Loads the current class or job's action bar into the 30 slots after commandBorder, replacing
+        //whatever is there. Rows out of range or repeating a command already loaded are dropped from
+        //the table.
         public static void LoadHotbar(Player player)
         {
-            string query;
-            MySqlCommand cmd;
+            byte classId = player.GetCurrentClassOrJob();
+            var dropSlots = new List<ushort>();
 
-            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            player.charaWork.commandBorder = 32;
+            int border = player.charaWork.commandBorder;
+            for (int i = 0; i < 30; i++)
+            {
+                player.charaWork.command[border + i] = 0;
+                player.charaWork.commandCategory[border + i] = 0;
+                player.charaWork.parameterSave.commandSlot_recastTime[i] = 0;
+                player.charaWork.parameterTemp.maxCommandRecastTime[i] = 0;
+            }
+
+            using (MySqlConnection conn = new MySqlConnection(string.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
             {
                 try
                 {
                     conn.Open();
-                    //Load Hotbar
-                    query = @"
-                        SELECT 
+                    string query = @"
+                        SELECT
                         hotbarSlot,
                         commandId,
                         recastTime
                         FROM characters_hotbar WHERE characterId = @charId AND classId = @classId
                         ORDER BY hotbarSlot";
 
-                    cmd = new MySqlCommand(query, conn);
+                    MySqlCommand cmd = new MySqlCommand(query, conn);
                     cmd.Parameters.AddWithValue("@charId", player.Id);
-                    cmd.Parameters.AddWithValue("@classId", player.GetCurrentClassOrJob());
+                    cmd.Parameters.AddWithValue("@classId", classId);
 
-                    player.charaWork.commandBorder = 32;
-
+                    var seen = new HashSet<uint>();
                     using (MySqlDataReader reader = cmd.ExecuteReader())
                     {
                         while (reader.Read())
                         {
-                            int hotbarSlot = reader.GetUInt16("hotbarSlot");
-                            uint commandId = reader.GetUInt32("commandId");
-                            player.charaWork.command[hotbarSlot + player.charaWork.commandBorder] = 0xA0F00000 | commandId;
-                            player.charaWork.commandCategory[hotbarSlot + player.charaWork.commandBorder] = 1;
+                            ushort hotbarSlot = reader.GetUInt16("hotbarSlot");
+                            uint commandId = reader.GetUInt32("commandId") & 0xFFFF;
+                            BattleCommand ability = Server.GetWorldManager().GetBattleCommand(commandId);
+                            if (hotbarSlot >= 30 || !seen.Add(commandId))
+                            {
+                                dropSlots.Add(hotbarSlot);
+                                continue;
+                            }
+                            player.charaWork.command[hotbarSlot + border] = 0xA0F00000 | commandId;
+                            player.charaWork.commandCategory[hotbarSlot + border] = 1;
                             player.charaWork.parameterSave.commandSlot_recastTime[hotbarSlot] = reader.GetUInt32("recastTime");
-
-                            //Recast timer
-                            BattleCommand ability = Server.GetWorldManager().GetBattleCommand((ushort)(commandId));
-                            player.charaWork.parameterTemp.maxCommandRecastTime[hotbarSlot] = (ushort) (ability != null ? ability.maxRecastTimeSeconds : 1);
+                            player.charaWork.parameterTemp.maxCommandRecastTime[hotbarSlot] = (ushort)(ability != null ? ability.maxRecastTimeSeconds : 1);
                         }
                     }
                 }
@@ -1730,6 +2088,15 @@ namespace Meteor.Map
                     conn.Dispose();
                 }
             }
+
+            foreach (ushort slot in dropSlots)
+                UnequipAbility(player, classId, slot);
+            if (dropSlots.Count > 0)
+                Program.Log.Info("[hotbar] {0}: dropped {1} bad row(s) from class {2}'s bar", player.Name, dropSlots.Count, classId);
+
+            //The client never lets the current class's own actions be clicked in Action Setting:
+            // the server places them.
+            player.PlaceLearnedActions();
         }
 
         public static ushort FindFirstCommandSlot(Player player, byte classId)
@@ -2660,6 +3027,69 @@ namespace Meteor.Map
                 }
             }
             return effects;
+        }
+
+        // characters.actorState: 1 when KO'd, else 0. Other main states aren't carried over.
+        public static Dictionary<uint, List<QuestRewardSlot>> GetQuestRewardGamedata()
+        {
+            var rewards = new Dictionary<uint, List<QuestRewardSlot>>();
+            using (var conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    string query = @"SELECT questId, slot, slotType, kind, iconId, targetId, param,
+                                     amount1, amount2, amount3, amount4, skill, questLevel
+                                     FROM gamedata_quest_rewards ORDER BY questId, slot";
+                    using (MySqlCommand cmd = new MySqlCommand(query, conn))
+                    using (MySqlDataReader reader = cmd.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            uint questId = reader.GetUInt32("questId");
+                            int[] amounts = { reader.GetInt32("amount1"), reader.GetInt32("amount2"), reader.GetInt32("amount3"), reader.GetInt32("amount4") };
+                            var slot = new QuestRewardSlot(questId, reader.GetInt32("slot"), reader.GetInt32("slotType"), reader.GetInt32("kind"),
+                                reader.GetInt32("iconId"), reader.GetInt32("targetId"), reader.GetInt32("param"), amounts,
+                                reader.GetInt32("skill"), reader.GetInt32("questLevel"));
+                            if (!rewards.TryGetValue(questId, out List<QuestRewardSlot> list))
+                                rewards[questId] = list = new List<QuestRewardSlot>();
+                            list.Add(slot);
+                        }
+                    }
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error("Quest rewards not loaded (apply Data/Sql/Seed/seed_quest_rewards.sql): {0}", e.Message);
+                }
+                finally
+                {
+                    conn.Dispose();
+                }
+            }
+            return rewards;
+        }
+
+        public static void SavePlayerMainState(Player player, bool isDead)
+        {
+            using (MySqlConnection conn = new MySqlConnection(String.Format("Server={0}; Port={1}; Database={2}; UID={3}; Password={4}", ConfigConstants.DATABASE_HOST, ConfigConstants.DATABASE_PORT, ConfigConstants.DATABASE_NAME, ConfigConstants.DATABASE_USERNAME, ConfigConstants.DATABASE_PASSWORD)))
+            {
+                try
+                {
+                    conn.Open();
+                    MySqlCommand cmd = new MySqlCommand("UPDATE characters SET actorState = @state WHERE id = @charaId", conn);
+                    cmd.Parameters.AddWithValue("@charaId", player.Id);
+                    cmd.Parameters.AddWithValue("@state", isDead ? SetActorStatePacket.MAIN_STATE_DEAD : SetActorStatePacket.MAIN_STATE_PASSIVE);
+                    cmd.ExecuteNonQuery();
+                }
+                catch (MySqlException e)
+                {
+                    Program.Log.Error(e.ToString());
+                }
+                finally
+                {
+                    conn.Dispose();
+                }
+            }
         }
 
         public static void SavePlayerStatusEffects(Player player)

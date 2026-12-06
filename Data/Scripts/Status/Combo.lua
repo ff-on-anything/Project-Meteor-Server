@@ -1,6 +1,6 @@
 function onGain(owner, effect, actionContainer)
-end;
+end
 
 function onLose(owner, effect, actionContainer)
-    owner:SetCombos();
-end;
+	owner:SetCombos()
+end

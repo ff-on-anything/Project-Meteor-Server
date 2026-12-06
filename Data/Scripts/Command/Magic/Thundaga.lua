@@ -1,25 +1,27 @@
-require("Magic");
+require("Global")
+require("Modifiers")
+require("Battle/Actions")
+
+--[[
+Lightning damage. Comboed from Thundara its crits gain +175 critical potency (+0.35 damage),
+added past the 175% crit-damage cap.
+--]]
+
+local params = {
+	magnitude = 2150,
+	stats = { [Modifier.Intelligence] = 1.5 },
+	status = "none",
+	comboCritUncapped = 175 * formulas.CRIT_POTENCY_PER_POINT,
+}
 
 function onMagicPrepare(caster, target, spell)
-    return 0;
-end;
+	return 0
+end
 
 function onMagicStart(caster, target, spell)
-    return 0;
-end;
-
---Increased critical damage
-function onCombo(caster, target, spell)
-    spell.critDamageModifier = 1.5;
-end;
+	return 0
+end
 
 function onSkillFinish(caster, target, skill, action, actionContainer)
-    --calculate damage
-    action.amount = skill.basePotency;
-
-    --DoAction handles rates, buffs, dealing damage
-    action:DoAction(caster, target, skill, actionContainer);
-
-    --Try to apply status effect
-    action:TryStatus(caster, target, skill, actionContainer, true);
-end;
+	actions.attackSpell(caster, target, skill, action, actionContainer, params)
+end
